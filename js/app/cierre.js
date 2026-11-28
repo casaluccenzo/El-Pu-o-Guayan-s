@@ -575,6 +575,19 @@ async function closeDayAndResetLogs() {
     closeDayAndResetLogs._inProgress = true;
 
     try {
+        // Ventas hechas sin conexión que aún no llegan al servidor: si se
+        // cierra antes de subirlas, quedan fuera del informe del día.
+        if (window.SupabaseManager.isConfigured()) {
+            const { remaining } = await window.SupabaseManager.flushPendingSales();
+            if (remaining > 0 && !confirm(
+                `⚠️ Hay ${remaining} venta(s) de este equipo que todavía no llegan al servidor (falla de internet).\n\n` +
+                `Si cierras ahora no saldrán en el informe de hoy (se enviarán después igual).\n\n` +
+                `¿Cerrar la jornada de todas formas?  (Cancelar = esperar a que se envíen)`
+            )) {
+                return;
+            }
+        }
+
         window.UIManager.showToast("⏳ Cerrando jornada y preparando vitrina...", "fa-solid fa-hourglass-start");
 
         const nowStr = new Date().toISOString();

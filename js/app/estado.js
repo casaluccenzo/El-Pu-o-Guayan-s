@@ -179,13 +179,25 @@ function updateSyncStatusUI() {
     const b = document.getElementById('header-offline-badge');
     const c = document.getElementById('header-offline-count');
     if (!b || !c) return;
+    const pending = (window.StorageManager && window.StorageManager.loadPendingSales)
+        ? window.StorageManager.loadPendingSales().length : 0;
+    const pendingText = pending > 0 ? ` · ${pending} venta(s) sin enviar` : '';
     if (navigator.onLine === false) {
         b.style.display = 'flex';
         b.style.background = 'rgba(239, 68, 68, 0.2)';
         b.style.borderColor = 'rgba(239, 68, 68, 0.5)';
         b.style.color = '#F87171';
-        c.textContent = '⚡ Sin Internet';
+        c.textContent = '⚡ Sin Internet' + pendingText;
         b.title = 'Este equipo no tiene internet';
+    } else if (pending > 0) {
+        // Hay internet pero el servidor todavía no confirmó estas ventas
+        // (sesión caída, Supabase sin responder). Se reintentan solas.
+        b.style.display = 'flex';
+        b.style.background = 'rgba(245, 158, 11, 0.2)';
+        b.style.borderColor = 'rgba(245, 158, 11, 0.5)';
+        b.style.color = '#FBBF24';
+        c.textContent = `⏳ ${pending} venta(s) sin enviar`;
+        b.title = 'Guardadas en este equipo; se envían solas al servidor. No cierres la jornada hasta que se envíen.';
     } else {
         b.style.display = 'none';
     }

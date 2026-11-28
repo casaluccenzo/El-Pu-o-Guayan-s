@@ -415,52 +415,135 @@ async function deleteProduct(id) {
 // carry (voided_at/void_reason/bcv_rate/cost_at_sale) has to be read back
 // first or it gets silently NULLed on an update.
 
-async function insertSale(sale) {
-    if (!client) return;
-    const payload = {
+function salePayload(sale) {
+    return {
         uuid: sale.uuid,
         product_id: sale.productId,
         name: sale.name,
         price: sale.price,
         timestamp: sale.timestamp,
-        bcv_rate: sale.bcvRate || window.bcvRate || null,
-        cost_at_sale: (sale.cost !== undefined && sale.cost !== null) ? sale.cost : null
+        bcv_rate: sale.bcvRate || sale.bcv_rate || window.bcvRate || null,
+        cost_at_sale: (sale.cost !== undefined && sale.cost !== null) ? sale.cost
+            : ((sale.cost_at_sale !== undefined && sale.cost_at_sale !== null) ? sale.cost_at_sale : null)
     };
+}
+
+// 23505 = la venta ya está en el servidor (un reintento de algo que sí
+// llegó). Para la cola de pendientes eso cuenta como guardada.
+function isDuplicateKeyError(e) {
+    return !!e && (e.code === '23505' || /duplicate key/i.test(e.message || ''));
+}
+
+// Sube ventas y devuelve los uuid que el servidor confirmó (incluidas las que
+// ya tenía). Un lote con una venta repetida falla entero en Postgres, así que
+// en ese caso se reintenta venta por venta.
+async function writeSalesToServer(sales) {
+    const confirmed = [];
+    if (!client || sales.length === 0) return confirmed;
+    const { error } = await client.from('sales').insert(sales.map(salePayload));
+    if (!error) return sales.map(s => s.uuid);
+    if (!isDuplicateKeyError(error)) throw error;
+    if (sales.length === 1) return [sales[0].uuid];
+    let lastError = null;
+    for (const sale of sales) {
+        const { error: rowError } = await client.from('sales').insert(salePayload(sale));
+        if (!rowError || isDuplicateKeyError(rowError)) {
+            confirmed.push(sale.uuid);
+        } else {
+            lastError = rowError;
+        }
+    }
+    if (confirmed.length === 0 && lastError) throw lastError;
+    return confirmed;
+}
+
+function notifyPendingSalesChanged() {
+    if (typeof window.updateSyncStatusUI === 'function') window.updateSyncStatusUI();
+}
+
+// Toda venta nueva pasa por aquí: se anota en la cola ANTES de escribirla y
+// sale de la cola solo cuando el servidor la confirma. Si falla (sin
+// internet, sesión caída), queda en la cola y flushPendingSales() la sube
+// después. Devuelve true si quedó guardada en el servidor.
+async function insertSales(sales) {
+    const list = (Array.isArray(sales) ? sales : [sales]).filter(s => s && s.uuid);
+    if (list.length === 0) return true;
+    if (!client) return false;
+    if (window.StorageManager && window.StorageManager.addPendingSales) {
+        window.StorageManager.addPendingSales(list);
+    }
     try {
-        const { error } = await client.from('sales').insert(payload);
-        if (error) throw error;
+        const confirmed = await writeSalesToServer(list);
+        if (window.StorageManager && window.StorageManager.removePendingSales) {
+            window.StorageManager.removePendingSales(confirmed);
+        }
+        notifyPendingSalesChanged();
+        return confirmed.length === list.length;
     } catch (e) {
-        console.error("Supabase insertSale failed:", e);
+        console.error("Supabase insertSales failed -- queued for retry:", e);
+        notifyPendingSalesChanged();
+        if (window.UIManager && window.UIManager.showToast) {
+            window.UIManager.showToast("⚠️ Sin conexión con el servidor: la venta quedó guardada en este equipo y se enviará sola al volver internet.", "fa-solid fa-triangle-exclamation");
+        }
+        return false;
     }
 }
 
-// One write transaction for the whole account instead of one per item: a
-// 10-item account used to be ~20 separate round trips to the SQLite worker
-// (plus a commit each) before the till could move on. Falls back to the old
-// row-by-row loop if this PowerSync build has no writeTransaction.
+async function insertSale(sale) {
+    return insertSales([sale]);
+}
 
-async function insertSales(sales) {
-    if (!Array.isArray(sales) || sales.length === 0) return;
-    if (!client) return;
-    const payloads = sales.map(sale => ({
-        uuid: sale.uuid,
-        product_id: sale.productId,
-        name: sale.name,
-        price: sale.price,
-        timestamp: sale.timestamp,
-        bcv_rate: sale.bcvRate || window.bcvRate || null,
-        cost_at_sale: (sale.cost !== undefined && sale.cost !== null) ? sale.cost : null
-    }));
+// Reintenta las ventas pendientes de este equipo. Las que el usuario deshizo
+// mientras seguían pendientes (lápida en deleted_sales_uuids) se descartan
+// en vez de subirse. Devuelve { sent, remaining }.
+async function flushPendingSales() {
+    if (!client || !window.StorageManager || !window.StorageManager.loadPendingSales) {
+        return { sent: 0, remaining: 0 };
+    }
+    if (flushPendingSales._running) return flushPendingSales._running;
+    flushPendingSales._running = (async () => {
+        const deleted = new Set(window.StorageManager.loadDeletedSalesUuids() || []);
+        const pending = window.StorageManager.loadPendingSales();
+        const undone = pending.filter(s => deleted.has(s.uuid)).map(s => s.uuid);
+        if (undone.length > 0) window.StorageManager.removePendingSales(undone);
+        const toSend = pending.filter(s => !deleted.has(s.uuid));
+        if (toSend.length === 0) {
+            notifyPendingSalesChanged();
+            return { sent: 0, remaining: 0 };
+        }
+        let confirmed = [];
+        try {
+            confirmed = await writeSalesToServer(toSend);
+        } catch (e) {
+            console.warn(`No se pudieron enviar ${toSend.length} venta(s) pendientes; se reintentará.`, e);
+        }
+        window.StorageManager.removePendingSales(confirmed);
+        notifyPendingSalesChanged();
+        const remaining = toSend.length - confirmed.length;
+        if (confirmed.length > 0) {
+            console.log(`${confirmed.length} venta(s) pendientes enviadas al servidor.`);
+            if (window.UIManager && window.UIManager.showToast) {
+                window.UIManager.showToast(`✅ ${confirmed.length} venta(s) guardadas sin conexión ya se enviaron al servidor.`, "fa-solid fa-cloud-arrow-up");
+            }
+        }
+        return { sent: confirmed.length, remaining };
+    })();
     try {
-        const { error } = await client.from('sales').insert(payloads);
-        if (error) throw error;
-    } catch (e) {
-        console.error("Supabase insertSales batch failed:", e);
+        return await flushPendingSales._running;
+    } finally {
+        flushPendingSales._running = null;
     }
 }
 
 async function upsertSales(sales) {
     if (!Array.isArray(sales) || sales.length === 0) return;
+    // Si alguna sigue pendiente de subir (hecha sin conexión), actualizar
+    // también su copia en la cola para que no se suba con el nombre viejo.
+    if (window.StorageManager && window.StorageManager.loadPendingSales) {
+        const pendingUuids = new Set(window.StorageManager.loadPendingSales().map(s => s.uuid));
+        const renamed = sales.filter(s => s && pendingUuids.has(s.uuid));
+        if (renamed.length > 0) window.StorageManager.addPendingSales(renamed);
+    }
     if (!client) return;
     // Partial-column upsert on purpose: PostgREST only SETs the columns
     // listed here on conflict, it does not null out the rest -- exactly what
@@ -1889,6 +1972,7 @@ window.SupabaseManager = {
     insertStockMovement,
     insertSale,
     insertSales,
+    flushPendingSales,
     upsertSales,
     voidSale,
     voidSalesByTimestamp,

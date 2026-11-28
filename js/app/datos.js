@@ -78,6 +78,11 @@ async function loadAllDataFromSupabase() {
         lastCloseTime = window.StorageManager.loadLastCloseTime();
     }
 
+    // 1b. Antes de leer las ventas, subir las que este equipo tenga
+    // pendientes (hechas sin conexión): así el servidor ya las trae y no se
+    // confunden con ventas borradas.
+    await window.SupabaseManager.flushPendingSales();
+
     // 2. Fetch all other datasets in parallel to reduce network latency and roundtrips
     // (fetchUsers() used to run here too -- it always failed against a 'users'
     // table that doesn't exist (public.profiles replaced it), and its result
@@ -131,37 +136,37 @@ async function loadAllDataFromSupabase() {
         const supUuids = new Set(cleanSupSales.map(s => s.uuid));
         const missingLocal = localSales.filter(s => s.uuid && !supUuids.has(s.uuid));
 
-        // A sale sitting in THIS device's cache but missing from the server
-        // isn't always a failed offline write -- it can also be a row an
-        // admin deliberately deleted server-side (a data correction). This
-        // device has no local record of that: the delete tombstone above is
-        // only written by handleUndoSale() on the SAME device that did the
-        // undo. Blindly re-inserting every "missing" local row used to
-        // resurrect a corrected/deleted account on its own every ~45s, on
-        // any device that still had the old data cached, no matter how many
-        // times it got cleaned up on the server (2026-08-14, "La guaira").
-        //
-        // Plan B, Task 12: this used to "corroborate" a gap against the old
-        // offline queue's pending UUIDs before deciding whether to
-        // auto-restore it -- that queue is gone now (insertSale/insertSales
-        // write local-first straight into PowerSync's `sales` view, so
-        // fetchSales() already includes anything this device wrote but
-        // hasn't uploaded yet; supSales and localSales should only actually
-        // diverge here in the narrow pre-first-sync window). Without a queue
-        // left to corroborate against, treat every gap the same, safe way:
-        // never silently re-insert, always quarantine for a human to review
-        // ("Limpiar Caché" surfaces it). Losing a rare, real pending sale to
-        // manual review is a far smaller failure than the old bug this
-        // guarded against.
-        salesLog = [...cleanSupSales];
+        // Una venta que está en ESTE equipo pero no en el servidor puede ser:
+        //  a) una venta real de este equipo que todavía no se pudo subir
+        //     (está en la cola de pendientes) -> se queda en la caja y se
+        //     reintenta sola; nunca va a cuarentena;
+        //  b) una fila que un admin borró o corrigió en el servidor -> no se
+        //     re-inserta sola (bug "La guaira", 2026-08-14: re-insertar a
+        //     ciegas resucitaba cuentas corregidas), va a cuarentena para que
+        //     una persona la revise ("Limpiar Caché").
+        // Hasta la v1.0.67 todo caía en (b): sin PowerSync no quedaba
+        // registro de qué ventas faltaban por subir, y las ventas hechas con
+        // el internet caído desaparecían de la caja (28/11/2026).
+        const pendingUuids = new Set((window.StorageManager.loadPendingSales() || []).map(s => s.uuid));
+        const stillPending = missingLocal.filter(s => pendingUuids.has(s.uuid));
+        const unexplained = missingLocal.filter(s => !pendingUuids.has(s.uuid));
 
-        if (missingLocal.length > 0) {
+        salesLog = [...cleanSupSales, ...stillPending];
+
+        if (unexplained.length > 0) {
             window.StorageManager.addQuarantinedSales(
-                missingLocal,
+                unexplained,
                 'Faltaba en el servidor tras la sincronización'
             );
-            console.warn(`${missingLocal.length} local sale(s) missing from the server -- moved to quarantine for manual review.`, missingLocal.map(s => s.uuid));
+            console.warn(`${unexplained.length} local sale(s) missing from the server -- moved to quarantine for manual review.`, unexplained.map(s => s.uuid));
         }
+        if (stillPending.length > 0) {
+            console.warn(`${stillPending.length} venta(s) de este equipo siguen pendientes de subir; se mantienen en la caja.`);
+        }
+
+        // Si algo en cuarentena ya está en el servidor (recuperado a mano o
+        // subido por otro intento), ya no hace falta revisarlo.
+        window.StorageManager.removeQuarantinedSalesByUuid(Array.from(supUuids));
         window.StorageManager.saveSalesLog(salesLog);
     } else if (localSales.length > 0) {
         salesLog = localSales;

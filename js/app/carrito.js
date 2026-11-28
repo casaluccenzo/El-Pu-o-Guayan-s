@@ -569,8 +569,9 @@ async function handleCheckoutCart() {
     // waiting on the local-DB (or network) write first -- that wait is what
     // made new accounts "arrive late" on the till. Still awaited inside the
     // try so the double-tap guard stays up until the write lands.
-    // insertSales writes local-first (PowerSync) when synced, Supabase-direct
-    // otherwise -- it handles its own fallback/errors internally.
+    // insertSales anota las ventas en la cola de pendientes antes de
+    // escribirlas en Supabase; si falla la red quedan en este equipo y se
+    // reintentan solas (flushPendingSales). Maneja sus propios errores.
     if (window.SupabaseManager.isConfigured()) {
         await window.SupabaseManager.insertSales(newSales);
     }

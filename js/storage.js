@@ -419,6 +419,77 @@ function clearQuarantinedSales() {
     localStorage.removeItem(SALES_QUARANTINE_KEY);
 }
 
+/**
+ * Saca de la cuarentena las ventas que el servidor ya tiene (por ejemplo,
+ * porque se recuperaron a mano o porque otro intento las subió). Devuelve
+ * cuántas quitó.
+ */
+function removeQuarantinedSalesByUuid(uuids) {
+    const set = new Set((uuids || []).filter(Boolean));
+    if (set.size === 0) return 0;
+    try {
+        const existing = loadQuarantinedSales();
+        const kept = existing.filter(q => !(q.sale && set.has(q.sale.uuid)));
+        if (kept.length === existing.length) return 0;
+        if (kept.length === 0) {
+            clearQuarantinedSales();
+        } else {
+            localStorage.setItem(SALES_QUARANTINE_KEY, JSON.stringify(kept));
+        }
+        return existing.length - kept.length;
+    } catch (e) {
+        console.error("Failed to update sales quarantine", e);
+        return 0;
+    }
+}
+
+// 28/11/2026: cola de ventas pendientes de subir. Sin PowerSync (v1.0.65)
+// una venta cuyo INSERT fallaba (internet caído) quedaba solo en salesLog, y
+// la sincronización siguiente, al no verla en el servidor, la mandaba a la
+// cuarentena y desaparecía de la caja (ventas nocturnas del 28/11). Ahora
+// cada venta se anota aquí ANTES de escribirla y se borra solo cuando el
+// servidor la confirma. Lo que está en esta cola es una venta real de este
+// equipo que falta subir: se reintenta sola, nunca va a cuarentena.
+const PENDING_SALES_KEY = 'casa_lucenzo_pending_sales';
+
+function loadPendingSales() {
+    try {
+        const saved = localStorage.getItem(PENDING_SALES_KEY);
+        const list = saved ? JSON.parse(saved) : [];
+        return Array.isArray(list) ? list : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+function addPendingSales(sales) {
+    const list = (Array.isArray(sales) ? sales : [sales]).filter(s => s && s.uuid);
+    if (list.length === 0) return;
+    try {
+        const existing = loadPendingSales();
+        const byUuid = new Map(existing.map(s => [s.uuid, s]));
+        list.forEach(s => byUuid.set(s.uuid, s));
+        localStorage.setItem(PENDING_SALES_KEY, JSON.stringify(Array.from(byUuid.values())));
+    } catch (e) {
+        console.error("Failed to save pending sales", e);
+    }
+}
+
+function removePendingSales(uuids) {
+    const set = new Set((uuids || []).filter(Boolean));
+    if (set.size === 0) return;
+    try {
+        const kept = loadPendingSales().filter(s => !set.has(s.uuid));
+        if (kept.length === 0) {
+            localStorage.removeItem(PENDING_SALES_KEY);
+        } else {
+            localStorage.setItem(PENDING_SALES_KEY, JSON.stringify(kept));
+        }
+    } catch (e) {
+        console.error("Failed to update pending sales", e);
+    }
+}
+
 const CONSUMED_REPLENISHMENTS_KEY = 'casa_lucenzo_consumed_replenishment_uuids';
 
 /**
@@ -497,6 +568,10 @@ window.StorageManager = {
     loadQuarantinedSales,
     addQuarantinedSales,
     clearQuarantinedSales,
+    removeQuarantinedSalesByUuid,
+    loadPendingSales,
+    addPendingSales,
+    removePendingSales,
     loadExpenses,
     saveExpenses,
     clearExpenses,
