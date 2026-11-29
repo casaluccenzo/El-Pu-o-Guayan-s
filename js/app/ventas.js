@@ -109,7 +109,11 @@ function invoiceDataForAccount(accountSales, fallbackRate) {
         lines[desc].qty += 1;
         lines[desc].total += s.price || 0;
     });
-    const items = Object.values(lines).map(l => ({ desc: l.desc, qty: l.qty, price: Math.round((l.total / l.qty) * 100) / 100 }));
+    // Precio unitario con 10 decimales, NO con 2: los productos con precio fijo
+    // en Bs (products.price_bs) cobran price_bs / tasa, y redondear eso a 2
+    // decimales hace que el talonario muestre otro monto en Bs que el ticket
+    // POS (ej. Bs 2.200 / 904,4485 = $2,4324 -> $2,43 -> Bs 2.197,81).
+    const items = Object.values(lines).map(l => ({ desc: l.desc, qty: l.qty, price: Math.round((l.total / l.qty) * 1e10) / 1e10 }));
 
     // Sin cédula sale a consumidor final: el nombre de la cuenta suele ser un
     // apodo o "Mesa 3", no un dato fiscal. Se completa después en la factura.

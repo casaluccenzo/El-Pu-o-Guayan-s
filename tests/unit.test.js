@@ -998,6 +998,17 @@ const SUITES = [
         assert.deepStrictEqual(withDelivery.items, [{ desc: 'Pastel de Pollo', qty: 1, price: 2.5 }], 'AutoInvoice: el delivery no va en la factura');
         assert.strictEqual(invoiceDataForAccount([sale('Delivery [Ana] (Pagado - Efectivo $)', 3, { productId: 'delivery' })], 240).skip, 'delivery', 'AutoInvoice: cuenta de solo delivery no lleva factura');
         console.log("✅ TEST PASSED: Factura talonario automática al cobrar (consumidor final, personal, sin cobrar, delivery)");
+        // Precio fijo en Bs: el talonario debe dar los mismos Bs que el ticket POS.
+        const fixedRate = 904.4485;
+        const fixedUsd = 2200 / fixedRate;
+        const fixedData = invoiceDataForAccount([
+            sale('Carne Molida [Ana] (Pagado - Pago Móvil)', fixedUsd, { bcvRate: fixedRate }),
+            sale('Carne Molida [Ana] (Pagado - Pago Móvil)', fixedUsd, { bcvRate: fixedRate })
+        ], 240);
+        const fixedLine = fixedData.items[0];
+        assert.strictEqual(Math.round(fixedLine.price * fixedRate * 100) / 100, 2200, 'AutoInvoice: precio fijo Bs 2.200 sigue en Bs 2.200 en el talonario (no 2,43 x tasa)');
+        assert.strictEqual(Math.round(fixedLine.qty * fixedLine.price * fixedRate * 100) / 100, 4400, 'AutoInvoice: total en Bs igual al del ticket POS');
+        console.log("✅ TEST PASSED: Talonario respeta el precio fijo en Bs");
 
         // Producto extra: venta del local, va en la factura con su nombre.
         const withExtra = invoiceDataForAccount([

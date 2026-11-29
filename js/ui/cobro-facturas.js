@@ -697,7 +697,9 @@ async function showInvoiceModal({ cart = [], clientName = '', clientRif = '', ti
     const items = cart.filter(item => !(window.Combos && (window.Combos.isDeliverySale(item) || (window.Combos.isIvaExemptSale && window.Combos.isIvaExemptSale(item))))).map(item => {
         const qty = item.quantity || 1;
         const total = getItemTotalUSD(item);
-        return { desc: cleanProductName(item.name), qty, price: Math.round((total / qty) * 100) / 100 };
+        // 10 decimales, no 2: con precio fijo en Bs, redondear el $ a 2 decimales
+        // movía el monto en Bs del talonario respecto al ticket POS.
+        return { desc: cleanProductName(item.name), qty, price: Math.round((total / qty) * 1e10) / 1e10 };
     });
     const totalUSD = items.reduce((s, it) => s + it.qty * it.price, 0);
     const deliveryOutUSD = cart.reduce((s, item) => s + (window.Combos && window.Combos.isDeliverySale(item) ? getItemTotalUSD(item) : 0), 0);
