@@ -1015,7 +1015,19 @@
                             <div class="admin-dashboard-card" style="display: flex; flex-direction: column; max-height: 430px;">
                                 <h4 style="font-size: 11px; font-weight: 900; color: var(--color-gold); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem; border-bottom: 1px dashed rgba(255,255,255,0.08); padding-bottom: 0.5rem; display: flex; align-items: center; justify-content: space-between;">
                                     <span><i class="fa-solid fa-list"></i> Productos en Menú</span>
+                                    <span id="settings-products-count" style="font-size: 10px; opacity: .7; font-weight: 700;"></span>
                                 </h4>
+                                <div style="display: flex; gap: 0.5rem; margin-bottom: 0.5rem; flex-wrap: wrap;">
+                                    <input type="search" id="settings-products-search" placeholder="🔍 Buscar producto..." autocomplete="off" style="flex: 2 1 140px; min-width: 0; min-height: 36px; padding: 0 0.6rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.25); color: #fff; font-size: 13px;">
+                                    <select id="settings-products-cat" style="flex: 1 1 110px; min-width: 0; min-height: 36px; padding: 0 0.4rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.25); color: #fff; font-size: 13px;">
+                                        <option value="">Todas</option>
+                                        <option value="pastelitos">Pastelitos</option>
+                                        <option value="bebidas">Bebidas</option>
+                                        <option value="dulces">Dulces</option>
+                                        <option value="empanadas">Empanadas</option>
+                                        <option value="minis">Minis</option>
+                                    </select>
+                                </div>
                                 <div id="settings-products-list" style="overflow-y: auto; flex: 1; padding-right: 0.25rem;">
                                     <!-- Injected by js/ui/ -->
                                 </div>

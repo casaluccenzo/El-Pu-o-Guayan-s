@@ -11,13 +11,51 @@
  * @param {Function} editProduct Callback to prompt editing a product (id)
  * @param {Function} deleteProduct Callback to delete a product (id)
  */
+let _settingsListState = null;
+
+function _normSearch(t) {
+    return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+}
+
+function _wireSettingsFilters() {
+    const q = document.getElementById('settings-products-search');
+    const cat = document.getElementById('settings-products-cat');
+    const rerender = () => {
+        if (_settingsListState) {
+            renderSettingsProducts(_settingsListState.products, _settingsListState.edit, _settingsListState.del);
+        }
+    };
+    if (q && !q.dataset.wired) { q.dataset.wired = '1'; q.addEventListener('input', rerender); }
+    if (cat && !cat.dataset.wired) { cat.dataset.wired = '1'; cat.addEventListener('change', rerender); }
+}
+
 function renderSettingsProducts(products, editProduct, deleteProduct) {
     const container = document.getElementById('settings-products-list');
     if (!container) return;
 
-    container.innerHTML = '';
+    _settingsListState = { products, edit: editProduct, del: deleteProduct };
+    _wireSettingsFilters();
 
-    products.forEach(p => {
+    // Solo cambia lo que se muestra: no toca precios ni datos.
+    const term = _normSearch((document.getElementById('settings-products-search') || {}).value);
+    const catFilter = (document.getElementById('settings-products-cat') || {}).value || '';
+    const shown = (products || []).filter(p =>
+        (!catFilter || (p.category || 'pastelitos') === catFilter) &&
+        (!term || _normSearch(p.name).includes(term))
+    );
+
+    const counter = document.getElementById('settings-products-count');
+    if (counter) counter.textContent = shown.length === (products || []).length
+        ? `${shown.length} productos`
+        : `${shown.length} de ${(products || []).length}`;
+
+    container.innerHTML = '';
+    if (shown.length === 0) {
+        container.innerHTML = '<div style="padding:1rem;text-align:center;font-size:12px;opacity:.7;">No hay productos con ese filtro.</div>';
+        return;
+    }
+
+    shown.forEach(p => {
         const item = document.createElement('div');
         item.className = "settings-product-item";
 
