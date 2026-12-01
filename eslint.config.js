@@ -1,4 +1,29 @@
 const js = require('@eslint/js');
+const fs = require('fs');
+const path = require('path');
+const espree = require('espree');
+
+// js/app/*.js y js/ui/*.js eran dos archivos gigantes (app.js y ui.js) partidos
+// en scripts clásicos que comparten el ámbito global: una función declarada en
+// js/app/carrito.js se usa desde js/app/init.js sin import. Para que no-undef
+// siga sirviendo, se leen los nombres de nivel superior de esas partes y se
+// declaran como globales solo para ellas.
+const SPLIT_DIRS = ['js/app', 'js/ui'];
+const splitFiles = SPLIT_DIRS.flatMap(dir =>
+    fs.readdirSync(path.join(__dirname, dir))
+        .filter(f => f.endsWith('.js') && !(dir === 'js/app' && f === 'index.js'))
+        .map(f => path.join(dir, f))
+);
+const splitGlobals = {};
+for (const file of splitFiles) {
+    const ast = espree.parse(fs.readFileSync(path.join(__dirname, file), 'utf8'), { ecmaVersion: 2022, sourceType: 'script' });
+    for (const node of ast.body) {
+        if (node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') splitGlobals[node.id.name] = 'writable';
+        if (node.type === 'VariableDeclaration') {
+            for (const d of node.declarations) if (d.id.type === 'Identifier') splitGlobals[d.id.name] = 'writable';
+        }
+    }
+}
 
 const browserGlobals = {
     window: 'readonly',
@@ -30,7 +55,7 @@ const browserGlobals = {
     // Globals one of our own scripts publishes on `window` for the others to use.
     // They're real at runtime because sistema/index.html loads the owner first.
     escapeHtml: 'readonly',    // js/ui/shared.js
-    showToast: 'readonly',     // js/ui.js
+    showToast: 'readonly',     // js/ui/ajustes.js
     StorageManager: 'readonly' // js/storage.js
 };
 
@@ -74,20 +99,24 @@ module.exports = [
         }
     },
     {
-        // Plan B: the PowerSync client bootstrap is real ES modules (it
-        // imports from the '@powersync/web' package) -- everything else
-        // under js/ is script-sourceType, dual CommonJS/browser (see the
-        // comment on browserGlobals above).
-        files: ['js/powersync/**/*.js'],
+        // Partes de app.js/ui.js: ven las declaraciones de sus hermanas como
+        // globales (ver splitGlobals arriba). no-unused-vars solo mira variables
+        // locales: una función de nivel superior "sin usar" en su archivo suele
+        // usarse desde otra parte o desde un onclick del HTML.
+        files: splitFiles,
         languageOptions: {
-            ecmaVersion: 2022,
-            sourceType: 'module',
-            globals: browserGlobals
+            globals: { ...browserGlobals, ...splitGlobals }
         },
         rules: {
-            'no-unused-vars': ['warn', { args: 'none', caughtErrors: 'none', varsIgnorePattern: '^_' }],
-            'no-undef': 'warn',
-            'no-empty': ['error', { allowEmptyCatch: true }]
+            'no-unused-vars': ['warn', { vars: 'local', args: 'none', caughtErrors: 'none', varsIgnorePattern: '^_' }]
+        }
+    },
+    {
+        // Cargador solo-Node de js/app/ para los tests (no lo carga el navegador).
+        files: ['js/app/index.js'],
+        languageOptions: {
+            sourceType: 'commonjs',
+            globals: nodeGlobals
         }
     },
     {
@@ -131,9 +160,6 @@ module.exports = [
         ignores: [
             'www/', 'node_modules/', 'whatsapp-session/', 'supabase/.temp/',
             'desktop/dist/', 'desktop/node_modules/',
-            // Vendored third-party build output (js/powersync/vendor/, via
-            // `npx @powersync/web copy-assets`) -- not our code, minified.
-            'js/powersync/vendor/',
             // Every dot-directory is local tooling (editor, AI skills/agents,
             // deploy, worktrees) -- all git-ignored, none of it application
             // code. Without this, `eslint .` scans their .mjs helpers and

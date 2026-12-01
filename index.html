@@ -132,6 +132,9 @@
         .menu-card h3 { font-size: 1.25rem; font-weight: 700; color: #fff; }
         .menu-card ul { list-style: none; margin: 0; padding: 0; font-size: 0.92rem; color: var(--cream-200); line-height: 1.9; }
         .menu-card ul li { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; }
+        .menu-card ul li small { display: block; font-size: 0.78rem; opacity: 0.7; line-height: 1.3; margin-bottom: 0.35rem; }
+        .menu-card[hidden] { display: none; }
+        .menu-promo { font-size: 0.85rem; color: var(--gold-300); border-top: 1px solid var(--rule); padding-top: 0.75rem; margin: 0; }
         .menu-card ul li .li-price { color: var(--gold-300); font-weight: 700; font-size: 0.85rem; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 
         /* ---- Pedido (order form) ---- */
@@ -234,6 +237,20 @@
         .payment-info-panel .pi-title { color: var(--gold-300); font-weight: 700; font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.4rem; }
         .payment-info-panel .pi-row { display: flex; justify-content: space-between; gap: 0.5rem; }
         .payment-info-panel .pi-row + .pi-row { margin-top: 0.2rem; }
+        .payment-info-panel .pi-hint { margin-top: 0.6rem; font-size: 0.76rem; color: var(--cream-200); opacity: 0.85; }
+        .entrega-options { display: flex; gap: 0.6rem; margin-bottom: 1rem; }
+        .delivery-note {
+            margin: -0.4rem 0 0.9rem; padding: 0.55rem 0.75rem; border-radius: 8px;
+            background: rgba(201,162,74,0.1); border: 1px solid rgba(201,162,74,0.3);
+            color: var(--gold-300); font-size: 0.78rem; font-weight: 600; text-align: center;
+        }
+        .order-error a { color: var(--gold-300); font-weight: 700; }
+        .whatsapp-btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem;
+            margin-top: 1.2rem; width: 100%; max-width: 20rem; padding: 0.9rem 1rem; border-radius: 10px;
+            background: #25D366; color: #0b2e18; font-weight: 800; font-size: 0.95rem; text-decoration: none;
+            box-shadow: 0 10px 24px -10px rgba(37,211,102,0.6);
+        }
 
         .order-total {
             display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 0.9rem;
@@ -278,45 +295,6 @@
         footer .shell { display: flex; flex-direction: column; align-items: center; gap: 0.9rem; }
         footer .brandline { font-family: var(--serif); font-weight: 700; letter-spacing: 0.04em; color: var(--gold-300); }
         footer .fineprint { font-size: 0.76rem; color: rgba(246,241,228,0.55); }
-        .staff-fab {
-            position: fixed;
-            left: 1.1rem;
-            bottom: 1.1rem;
-            z-index: 40;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.5rem;
-            padding: 0.6rem 0.75rem;
-            border-radius: 999px;
-            background: rgba(15, 33, 55, 0.72);
-            backdrop-filter: blur(6px);
-            border: 1px solid rgba(201, 162, 74, 0.3);
-            color: rgba(246, 241, 228, 0.75);
-            text-decoration: none;
-            font-size: 0.74rem;
-            font-weight: 600;
-            letter-spacing: 0.02em;
-            opacity: 0.6;
-            transition: opacity 0.25s ease, border-color 0.25s ease, color 0.25s ease, transform 0.25s ease;
-        }
-        .staff-fab svg { flex-shrink: 0; }
-        .staff-fab span {
-            max-width: 0;
-            overflow: hidden;
-            white-space: nowrap;
-            transition: max-width 0.3s ease;
-        }
-        .staff-fab:hover {
-            opacity: 1;
-            border-color: var(--gold-500);
-            color: var(--gold-300);
-            transform: translateY(-2px);
-        }
-        .staff-fab:hover span { max-width: 8rem; }
-        @media (hover: none) {
-            .staff-fab { opacity: 0.75; }
-            .staff-fab span { max-width: 8rem; }
-        }
         a:focus-visible, button:focus-visible { outline: 2px solid var(--gold-500); outline-offset: 3px; }
 
         .site-nav {
@@ -371,7 +349,7 @@
             <img class="crest" src="/img/logo.jpg" alt="Escudo de Casa Lucenzo" />
             <p class="eyebrow hero-eyebrow">Pastelitos Familiares — Venezuela</p>
             <h1>80 años de<br />historia y tradición</h1>
-            <p class="lede">El mismo sabor de siempre, hecho a mano, todos los días. Pastelitos y dulces que acompañan a varias generaciones de familias.</p>
+            <p class="lede">El mismo sabor de siempre, hecho a mano, todos los días. Pastelitos que acompañan a varias generaciones de familias.</p>
             <div class="hero-actions">
                 <a class="btn btn-gold" href="#menu">Ver el menú</a>
                 <button type="button" class="btn btn-outline" id="btn-hero-pedido">Hacer un pedido</button>
@@ -414,15 +392,25 @@
                         <li data-name="Tocineta con Queso"><span>Tocineta con Queso</span></li>
                     </ul>
                 </div>
+                <div class="menu-card" id="menu-card-empanadas" hidden>
+                    <div class="icon" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M3 15a9 9 0 0 1 18 0Z" stroke="currentColor" stroke-width="1.4"/><path d="M6 15c1-1 2 1 3 0s2 1 3 0 2 1 3 0 2 1 3 0" stroke="currentColor" stroke-width="1" opacity="0.6"/></svg></div>
+                    <h3>Empanadas</h3>
+                    <ul id="menu-list-empanadas"></ul>
+                </div>
                 <div class="menu-card">
                     <div class="icon" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M8 2h8l-1 5H9L8 2Z" stroke="currentColor" stroke-width="1.4"/><path d="M7 7h10l-1 15H8L7 7Z" stroke="currentColor" stroke-width="1.4"/></svg></div>
-                    <h3>Bebidas &amp; Dulces</h3>
+                    <h3>Bebidas</h3>
                     <ul id="menu-list-bebidas">
                         <li><span>Refrescos y maltas</span></li>
                         <li><span>Café y Nefcafé</span></li>
                         <li><span>Jugos y bebidas naturales</span></li>
-                        <li><span>Chocolates y golosinas</span></li>
                     </ul>
+                </div>
+                <div class="menu-card" id="menu-card-combos" hidden>
+                    <div class="icon" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none"><rect x="3" y="8" width="18" height="13" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M3 12h18M12 8v13M12 8c-2-4-6-4-6-1.5S10 8 12 8Zm0 0c2-4 6-4 6-1.5S14 8 12 8Z" stroke="currentColor" stroke-width="1.2"/></svg></div>
+                    <h3>Combos</h3>
+                    <ul id="menu-list-combos"></ul>
+                    <p class="menu-promo" id="menu-promo" hidden></p>
                 </div>
             </div>
         </div>
@@ -448,6 +436,8 @@
                 <div class="filter-row" id="category-filter-row">
                     <div class="filter-pill active" data-cat="todos">Todo</div>
                     <div class="filter-pill" data-cat="pastelitos">Pastelitos</div>
+                    <div class="filter-pill" data-cat="empanadas">Empanadas</div>
+                    <div class="filter-pill" data-cat="minis">Minis</div>
                     <div class="filter-pill" data-cat="bebidas">Bebidas</div>
                     <div class="filter-pill" data-cat="dulces">Dulces</div>
                 </div>
@@ -461,6 +451,18 @@
 
                             <label class="field-label">Tu teléfono</label>
                             <input class="field-input" id="c-phone" placeholder="Ej: 0412-1234567" required>
+                            <label class="field-label">¿Cómo lo recibes?</label>
+                            <div class="entrega-options">
+                                <div class="payment-opt selected" data-entrega="delivery">🛵 Delivery</div>
+                                <div class="payment-opt" data-entrega="retiro">🏠 Retiro en el local</div>
+                            </div>
+                            <div id="delivery-fields">
+                                <label class="field-label" for="c-address">Dirección de entrega</label>
+                                <input class="field-input" id="c-address" maxlength="300" autocomplete="street-address" placeholder="Ej: Urb. Las Acacias, calle 5, casa 12">
+                                <label class="field-label" for="c-reference">Punto de referencia</label>
+                                <input class="field-input" id="c-reference" maxlength="300" placeholder="Ej: frente a la farmacia, portón negro">
+                                <p class="delivery-note">🛵 El costo del delivery se cobra aparte.</p>
+                            </div>
                         </div>
 
                         <div id="product-list"></div>
@@ -488,7 +490,8 @@
             <div class="sent-confirm" id="sent-confirm">
                 <div class="check">✅</div>
                 <h3>¡Pedido enviado!</h3>
-                <p>Casa Lucenzo lo recibió al instante. Te confirmamos por WhatsApp los datos para el pago y cuándo pasarlo a buscar.</p>
+                <p>Casa Lucenzo lo recibió al instante. <span id="sent-confirm-msg">Ahora mándanos el pedido por WhatsApp para confirmarlo.</span></p>
+                <a class="whatsapp-btn" id="btn-whatsapp-pedido" href="#" target="_blank" rel="noopener noreferrer">💬 Enviar por WhatsApp</a><br>
                 <button type="button" id="btn-new-order">Hacer otro pedido</button>
             </div>
         </div>
@@ -525,10 +528,6 @@
         </div>
     </footer>
 
-    <a class="staff-fab" href="/sistema/" aria-label="Acceso Staff">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><rect x="5" y="11" width="14" height="9" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M8 11V7a4 4 0 0 1 8 0v4" stroke="currentColor" stroke-width="1.6"/></svg>
-        <span>Acceso Staff</span>
-    </a>
 
     <script>
         // Scroll reveal
@@ -580,7 +579,9 @@
     <!-- Order popup: opens on demand, loads the real live menu, submits orders to Supabase.
          Uses the public anon key -- safe to expose (protected by RLS: anon can
          only INSERT, never read other customers' orders back). -->
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="/js/combos.js?v=__APP_VERSION__"></script>
+    <script src="/js/pedido-delivery.js?v=__APP_VERSION__"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0"></script>
     <script>
     (function () {
         const form = document.getElementById('order-form');
@@ -593,10 +594,7 @@
         // then the panel below falls back to a friendly "we'll send you the
         // details" message instead of showing broken/empty fields.
         const PAYMENT_INFO = {
-            'Pago Móvil': {
-                qrUrl: '',
-                fallback: 'Te compartiremos el QR de Pago Móvil junto con la confirmación de tu pedido.'
-            },
+            'Pago Móvil': window.PedidoDelivery.PAGO_MOVIL,
             'Transferencia': {
                 banco: '', titular: '', cuenta: '', rif: '',
                 fallback: 'Te compartiremos los datos de la cuenta junto con la confirmación de tu pedido.'
@@ -614,6 +612,12 @@
         const paymentInfoPanel = document.getElementById('payment-info-panel');
         const fabCount = document.getElementById('fab-cart-count');
         let selectedPago = 'Pago Móvil';
+        let selectedEntrega = 'delivery';
+        const deliveryFields = document.getElementById('delivery-fields');
+        const addressInput = document.getElementById('c-address');
+        const referenceInput = document.getElementById('c-reference');
+        const whatsappBtn = document.getElementById('btn-whatsapp-pedido');
+        const sentMsg = document.getElementById('sent-confirm-msg');
         let menuLoaded = false;
 
         function openPedidoModal() {
@@ -646,9 +650,12 @@
         function renderPaymentInfo() {
             const info = PAYMENT_INFO[selectedPago];
             if (selectedPago === 'Pago Móvil') {
-                paymentInfoPanel.innerHTML = info.qrUrl
-                    ? `<div class="pi-title">Escaneá para pagar</div><img src="${info.qrUrl}" alt="QR de Pago Móvil Casa Lucenzo">`
-                    : `<div class="pi-title">Pago Móvil</div>${info.fallback}`;
+                paymentInfoPanel.innerHTML = `<div class="pi-title">Datos del Pago Móvil</div>
+                       <div class="pi-row"><span>Banco</span><strong>${info.banco}</strong></div>
+                       <div class="pi-row"><span>Titular</span><strong>${info.titular}</strong></div>
+                       <div class="pi-row"><span>RIF</span><strong>${info.rif}</strong></div>
+                       <div class="pi-row"><span>Teléfono</span><strong>${info.telefono}</strong></div>
+                       <div class="pi-hint">Al enviar el pedido te abrimos WhatsApp con estos datos para que nos mandes el comprobante.</div>`;
             } else {
                 paymentInfoPanel.innerHTML = info.banco
                     ? `<div class="pi-title">Datos para Transferencia</div>
@@ -673,7 +680,8 @@
             fabCount.classList.toggle('show', totalQty > 0);
             const nameOk = document.getElementById('c-name').value.trim().length > 0;
             const phoneOk = document.getElementById('c-phone').value.trim().length > 0;
-            submitBtn.disabled = !(totalQty > 0 && nameOk && phoneOk);
+            const addressOk = selectedEntrega === 'retiro' || addressInput.value.trim().length > 0;
+            submitBtn.disabled = !(totalQty > 0 && nameOk && phoneOk && addressOk);
         }
 
         function renderProducts(products) {
@@ -692,7 +700,7 @@
                     '<button type="button" class="qty-btn" data-dir="1">+</button>' +
                     '</div>';
                 row.querySelector('.name').textContent = p.name;
-                row.querySelector('.price').textContent = '$' + parseFloat(p.price).toFixed(2);
+                row.querySelector('.price').textContent = (p.fixedBs ? 'Bs ' + p.fixedBs.toLocaleString('es-VE') + ' (≈$' + parseFloat(p.price).toFixed(2) + ')' : '$' + parseFloat(p.price).toFixed(2));
                 productList.appendChild(row);
             });
 
@@ -718,14 +726,34 @@
                 const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
                     global: { fetch: (url, options = {}) => fetch(url, { ...options, cache: 'no-store' }) }
                 });
-                const { data, error } = await client
+                const { data: rows, error } = await client
                     .from('products')
-                    .select('name, price, category, stock')
-                    .gt('stock', 0)
+                    .select('name, price, price_bs, category, stock')
+                    // Pasteles siempre (stock manual, v1.0.66: pueden estar en 0 o negativo y se venden igual).
+                    .or('stock.gt.0,category.eq.pastelitos')
                     .order('category')
                     .order('name');
+                // Sin las categorías que ya no se venden (Combos.HIDDEN).
+                const data = (rows || []).filter(p => !(window.Combos && window.Combos.isHiddenCategory(p.category)));
                 if (error) throw error;
                 if (!data || data.length === 0) throw new Error('empty');
+
+                // Productos con precio fijo en Bs (products.price_bs): el
+                // pedido se arma en dólares, así que se convierte con la tasa
+                // del día que usa la caja (app_config.bcv_rate).
+                // La tasa también va en el WhatsApp del pedido (total en Bs para el Pago Móvil).
+                const { data: cfg } = await client.from('app_config').select('bcv_rate').limit(1);
+                const rate = cfg && cfg[0] ? parseFloat(cfg[0].bcv_rate) : 0;
+                window._pedidoRate = rate;
+                if (data.some(p => p.price_bs > 0)) {
+                    data.forEach(p => {
+                        const bs = window.Combos ? window.Combos.fixedBsPrice(p) : parseFloat(p.price_bs);
+                        if (bs > 0 && rate > 0) {
+                            p.fixedBs = bs;
+                            p.price = Math.round(p.fixedBs / rate * 100) / 100;
+                        }
+                    });
+                }
 
                 renderProducts(data);
                 loadingEl.style.display = 'none';
@@ -736,6 +764,11 @@
                 loadingEl.textContent = 'No pudimos cargar el menú ahora mismo. Escribinos directo por WhatsApp para hacer tu pedido 🙂';
             }
         }
+
+        // Pestañas de categorías que ya no se venden (Combos.HIDDEN).
+        document.querySelectorAll('#category-filter-row [data-cat]').forEach(el => {
+            if (window.Combos && window.Combos.isHiddenCategory(el.dataset.cat)) el.remove();
+        });
 
         document.querySelectorAll('#category-filter-row .filter-pill').forEach(pill => {
             pill.addEventListener('click', () => {
@@ -748,9 +781,20 @@
             });
         });
 
-        document.querySelectorAll('.payment-opt').forEach(opt => {
+        function setEntrega(value) {
+            selectedEntrega = value;
+            document.querySelectorAll('.payment-opt[data-entrega]').forEach(o => o.classList.toggle('selected', o.dataset.entrega === value));
+            deliveryFields.style.display = value === 'delivery' ? 'block' : 'none';
+            recalc();
+        }
+        document.querySelectorAll('.payment-opt[data-entrega]').forEach(opt => {
+            opt.addEventListener('click', () => setEntrega(opt.dataset.entrega));
+        });
+        addressInput.addEventListener('input', recalc);
+
+        document.querySelectorAll('.payment-opt[data-pago]').forEach(opt => {
             opt.addEventListener('click', () => {
-                document.querySelectorAll('.payment-opt').forEach(o => o.classList.remove('selected'));
+                document.querySelectorAll('.payment-opt[data-pago]').forEach(o => o.classList.remove('selected'));
                 opt.classList.add('selected');
                 selectedPago = opt.dataset.pago;
                 renderPaymentInfo();
@@ -785,12 +829,32 @@
                 customer_phone: document.getElementById('c-phone').value.trim(),
                 items: items,
                 total: Math.round(total * 100) / 100,
-                payment_method: selectedPago
+                payment_method: selectedPago,
+                delivery_method: selectedEntrega,
+                delivery_address: selectedEntrega === 'delivery' ? window.PedidoDelivery.clean(addressInput.value) : null,
+                delivery_reference: selectedEntrega === 'delivery' ? (window.PedidoDelivery.clean(referenceInput.value) || null) : null
             };
+            const waUrl = window.PedidoDelivery.whatsappUrl({
+                ...orderPayload,
+                total_bs: window._pedidoRate > 0 ? Math.round(orderPayload.total * window._pedidoRate) : 0
+            });
 
             try {
-                const { error } = await window._pedidoClient.from('pedidos_online').insert(orderPayload);
+                let { error } = await window._pedidoClient.from('pedidos_online').insert(orderPayload);
+                // Mientras no se corra la migración 042 la tabla no tiene las
+                // columnas de entrega: se guarda igual y la dirección va en notes.
+                if (error && /delivery_/.test(error.message || '')) {
+                    const { delivery_method, delivery_address, delivery_reference, ...basico } = orderPayload;
+                    const notes = delivery_method === 'retiro' ? 'Retiro en el local'
+                        : `Delivery: ${delivery_address}` + (delivery_reference ? ` · Ref: ${delivery_reference}` : '');
+                    ({ error } = await window._pedidoClient.from('pedidos_online').insert({ ...basico, notes }));
+                }
                 if (error) throw error;
+
+                whatsappBtn.href = waUrl;
+                sentMsg.textContent = selectedPago === 'Pago Móvil'
+                    ? 'Ahora mándanos el pedido por WhatsApp y envía ahí mismo el comprobante del Pago Móvil.'
+                    : 'Ahora mándanos el pedido por WhatsApp para confirmarlo.';
 
                 wrapEl.style.display = 'none';
                 confirmEl.classList.add('show');
@@ -805,7 +869,8 @@
                     body: JSON.stringify(orderPayload)
                 }).catch(() => {});
             } catch (err) {
-                errorEl.textContent = 'No pudimos enviar el pedido. Probá de nuevo, o escribinos por WhatsApp.';
+                errorEl.innerHTML = 'No pudimos enviar el pedido. Inténtalo de nuevo, o <a target="_blank" rel="noopener noreferrer">mándalo por WhatsApp</a>.';
+                errorEl.querySelector('a').href = waUrl;
                 errorEl.style.display = 'block';
                 submitBtn.disabled = false;
                 submitBtn.textContent = 'Enviar Pedido';
@@ -818,8 +883,9 @@
             productList.querySelectorAll('.product-row').forEach(row => row.style.display = 'flex');
             document.querySelectorAll('#category-filter-row .filter-pill').forEach(p => p.classList.remove('active'));
             document.querySelector('#category-filter-row .filter-pill[data-cat="todos"]').classList.add('active');
-            document.querySelectorAll('.payment-opt').forEach(o => o.classList.remove('selected'));
+            document.querySelectorAll('.payment-opt[data-pago]').forEach(o => o.classList.remove('selected'));
             document.querySelector('.payment-opt[data-pago="Pago Móvil"]').classList.add('selected');
+            setEntrega('delivery');
             selectedPago = 'Pago Móvil';
             renderPaymentInfo();
             recalc();
@@ -855,9 +921,34 @@
                 const li = document.createElement('li');
                 li.innerHTML = '<span></span><span class="li-price"></span>';
                 li.querySelector('span').textContent = p.name;
-                li.querySelector('.li-price').textContent = money(p.price);
+                li.querySelector('.li-price').textContent = p.fixedBs ? 'Bs ' + p.fixedBs.toLocaleString('es-VE') : money(p.price);
                 listEl.appendChild(li);
             });
+        }
+
+        // Combos y promo del pastel (js/combos.js), solo si el pastel tiene precio fijo en Bs.
+        function renderCombos(items) {
+            const card = document.getElementById('menu-card-combos');
+            const C = window.Combos;
+            const pastel = items.find(p => p.category === 'pastelitos' && p.price_bs > 0);
+            if (!card || !C || !pastel || !C.visibleCombos().length) return;
+            const bs = n => 'Bs ' + Math.round(n).toLocaleString('es-VE');
+            const listEl = document.getElementById('menu-list-combos');
+            // Solo combos con algo de su categoría en el menú (el Combo Mini sale de los minis).
+            C.visibleCombos().filter(c => items.some(p => p.category === C.comboCategory(c))).forEach(c => {
+                const li = document.createElement('li');
+                li.innerHTML = '<span><span class="c-name"></span><small></small></span><span class="li-price"></span>';
+                li.querySelector('.c-name').textContent = c.name;
+                li.querySelector('small').textContent = (c.pasteles === 1 ? 'Pastel' : c.pasteles + ' ' + (c.unit || 'pasteles')) + ' + ' + c.drink;
+                li.querySelector('.li-price').textContent = bs(C.comboBsToday(c, pastel));
+                listEl.appendChild(li);
+            });
+            const promo = document.getElementById('menu-promo');
+            promo.textContent = C.isPromoDay()
+                ? 'Hoy hay promo: pastel en combo a ' + bs(C.PROMO.priceBs) + ' (' + C.PROMO.label + ').'
+                : 'Los ' + C.PROMO.label + ', pastel en combo a ' + bs(C.PROMO.priceBs) + '.';
+            promo.hidden = false;
+            card.hidden = false;
         }
 
         (async function () {
@@ -868,16 +959,41 @@
                 const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
                     global: { fetch: (url, options = {}) => fetch(url, { ...options, cache: 'no-store' }) }
                 });
-                const { data, error } = await client
+                const { data: rows, error } = await client
                     .from('products')
-                    .select('name, price, category, stock')
-                    .gt('stock', 0)
+                    .select('name, price, price_bs, category, stock')
+                    // Pasteles siempre (stock manual, v1.0.66: pueden estar en 0 o negativo y se venden igual).
+                    .or('stock.gt.0,category.eq.pastelitos')
                     .order('category')
                     .order('name');
+                // Sin las categorías que ya no se venden (Combos.HIDDEN).
+                const data = (rows || []).filter(p => !(window.Combos && window.Combos.isHiddenCategory(p.category)));
                 if (error || !data || data.length === 0) return;
 
+                // Productos con precio fijo en Bs (products.price_bs): el
+                // pedido se arma en dólares, así que se convierte con la tasa
+                // del día que usa la caja (app_config.bcv_rate).
+                if (data.some(p => p.price_bs > 0)) {
+                    const { data: cfg } = await client.from('app_config').select('bcv_rate').limit(1);
+                    const rate = cfg && cfg[0] ? parseFloat(cfg[0].bcv_rate) : 0;
+                    data.forEach(p => {
+                        const bs = window.Combos ? window.Combos.fixedBsPrice(p) : parseFloat(p.price_bs);
+                        if (bs > 0 && rate > 0) {
+                            p.fixedBs = bs;
+                            p.price = Math.round(p.fixedBs / rate * 100) / 100;
+                        }
+                    });
+                }
+
                 renderList(pastelitosList, data.filter(p => p.category === 'pastelitos'));
+                const empanadas = data.filter(p => p.category === 'empanadas');
+                const empanadasCard = document.getElementById('menu-card-empanadas');
+                if (empanadasCard && empanadas.length > 0) {
+                    renderList(document.getElementById('menu-list-empanadas'), empanadas);
+                    empanadasCard.hidden = false;
+                }
                 renderList(bebidasList, data.filter(p => p.category === 'bebidas' || p.category === 'dulces'));
+                renderCombos(data);
             } catch (e) {
                 // Static fallback text already in the HTML stays as-is.
             }

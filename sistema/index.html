@@ -53,31 +53,18 @@
     <!-- IMPORTANT: bump ?v= on every release AND keep it in sync with APP_VERSION
          in sw.js -- the service worker keys its cache by the exact request URL,
          so a stale ?v= here means users keep running old JS. -->
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0"></script>
     <!-- Plan B, Task 10: bcryptjs, pure JS/zero deps, for local PIN
          verification (js/supabase.js:verifyQuickPin). Verified in a real
          browser that its UMD build exposes window.bcrypt via a plain
          classic <script> (no bundler/module system needed), and that
          bcrypt.compareSync() correctly validates a real hash pgcrypto's
          crypt(pin, gen_salt('bf')) produced -- same bcrypt spec on both
-         sides. Pinned to an exact version like @powersync/web above. -->
+         sides. Used by js/supervisor.js. -->
     <script src="https://cdn.jsdelivr.net/npm/bcryptjs@3.0.3/umd/index.js"></script>
-    <!-- Plan B: PowerSync's main module comes from the CDN (same pattern as
-         supabase-js right above) -- sw.js already caches any cross-origin
-         request generically, so this is available offline after the first
-         load. Pinned to an exact version deliberately: an unpinned /+esm
-         could float to a new release and silently change behavior.
-         The SQLite worker CANNOT come from a CDN (browsers refuse to
-         construct a SharedWorker from a cross-origin script) -- it's
-         vendored locally under js/powersync/vendor/, see client.js. -->
-    <script type="importmap">
-    {
-        "imports": {
-            "@powersync/web": "https://cdn.jsdelivr.net/npm/@powersync/web@2.4.1/+esm"
-        }
-    }
-    </script>
     <!-- shared.js first: it owns escapeHtml/showToast, used by every module below -->
+    <!-- intl-cache.js primero: reusa los formateadores de números/fechas (solo velocidad, mismo texto) -->
+    <script src="/js/intl-cache.js?v=__APP_VERSION__"></script>
     <script src="/js/ui/shared.js?v=__APP_VERSION__"></script>
     <script src="/js/storage.js?v=__APP_VERSION__"></script>
     <script src="/js/supabase.js?v=__APP_VERSION__"></script>
@@ -92,13 +79,45 @@
     <script src="/js/audio.js?v=__APP_VERSION__"></script>
     <script src="/js/share.js?v=__APP_VERSION__"></script>
     <script src="/js/agent.js?v=__APP_VERSION__"></script>
-    <!-- connector.js is a classic script (needs window.SupabaseManager,
-         itself not a module) -- client.js (a real ES module, imports from
-         '@powersync/web') reads it back via window.PowerSyncConnector. -->
-    <script src="/js/powersync/connector.js?v=__APP_VERSION__"></script>
-    <script type="module" src="/js/powersync/client.js?v=__APP_VERSION__"></script>
-    <script src="/js/ui.js?v=__APP_VERSION__"></script>
-    <script src="/js/app.js?v=__APP_VERSION__"></script>
+    <script src="/js/combos.js?v=__APP_VERSION__"></script>
+    <script src="/js/invoice.js?v=__APP_VERSION__"></script>
+    <script src="/js/delivery-note.js?v=__APP_VERSION__"></script>
+    <script src="/js/clientes-frecuentes.js?v=__APP_VERSION__"></script>
+    <script src="/js/supervisor.js?v=__APP_VERSION__"></script>
+    <!-- Interfaz (antes js/ui.js), en orden: comparten ámbito global -->
+    <script src="/js/ui/navegacion.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/caja.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/cocina.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/finanzas.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/fiados-pedidos.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/cierre.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/ajustes.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/resumen.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/carrito.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/mesas-clientes.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/historial.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/cobro-facturas.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/notas-entrega.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/sistema.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/estadisticas.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/reportes-pdf.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/costos-usuarios.js?v=__APP_VERSION__"></script>
+    <script src="/js/ui/ui-manager.js?v=__APP_VERSION__"></script>
+    <script src="/js/wifi.js?v=__APP_VERSION__"></script>
+    <!-- Lógica de la app (antes js/app.js), en orden: comparten ámbito global -->
+    <script src="/js/app/estado.js?v=__APP_VERSION__"></script>
+    <script src="/js/app/carrito.js?v=__APP_VERSION__"></script>
+    <script src="/js/app/ventas.js?v=__APP_VERSION__"></script>
+    <script src="/js/app/inventario.js?v=__APP_VERSION__"></script>
+    <script src="/js/app/finanzas.js?v=__APP_VERSION__"></script>
+    <script src="/js/app/fiados-pedidos.js?v=__APP_VERSION__"></script>
+    <script src="/js/app/cierre.js?v=__APP_VERSION__"></script>
+    <script src="/js/app/productos.js?v=__APP_VERSION__"></script>
+    <script src="/js/app/datos.js?v=__APP_VERSION__"></script>
+    <script src="/js/app/sesion.js?v=__APP_VERSION__"></script>
+    <script src="/js/app/bcv.js?v=__APP_VERSION__"></script>
+    <script src="/js/app/init.js?v=__APP_VERSION__"></script>
+    <script src="/js/app/admin.js?v=__APP_VERSION__"></script>
     <script src="/js/desktop.js?v=__APP_VERSION__"></script>
     
     <!-- PWA manifest for android/iOS install support -->
@@ -133,7 +152,7 @@
                         CASA LUCENZO
                         <span id="conn-status" class="conn-status local" title="Modo Local Activo"></span>
                     </h1>
-                    <div style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0.25rem;">
+                    <div class="header-meta" style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0.25rem;">
                         <div style="display: flex; align-items: center; gap: 0.25rem; font-size: 12px; color: var(--color-gold); font-weight: 700; opacity: 0.95;">
                             <span>Tasa Bs:</span>
                             <input type="number" id="header-bcv-rate-input" step="0.0001" style="width: 5.5rem; height: 24px; background: rgba(201, 162, 74, 0.18); border: 1.5px solid var(--color-gold); border-radius: 6px; color: var(--color-gold); font-weight: 800; text-align: center; font-size: 11px; outline: none; padding: 0 4px; letter-spacing: 0.02em;" title="Toca para cambiar la tasa manualmente">
@@ -146,7 +165,7 @@
                             <i class="fa-solid fa-wifi-slash" style="font-size: 10px;"></i>
                             <span id="header-offline-count">0 pend.</span>
                         </div>
-                        <div id="header-lowstock-badge" style="display: none; align-items: center; gap: 0.35rem; background: rgba(239, 68, 68, 0.18); border: 1px solid rgba(239, 68, 68, 0.5); border-radius: 6px; padding: 2px 8px; color: #F87171; font-weight: 800; font-size: 11px; font-family: monospace; height: 24px; box-sizing: border-box;" title="Ítems con stock bajo">
+                        <div id="header-lowstock-badge" style="display: none; align-items: center; gap: 0.35rem; background: rgba(239, 68, 68, 0.18); border: 1px solid rgba(239, 68, 68, 0.5); border-radius: 6px; padding: 2px 8px; color: var(--color-danger); font-weight: 800; font-size: 11px; font-family: monospace; height: 24px; box-sizing: border-box;" title="Ítems con stock bajo">
                             <i class="fa-solid fa-triangle-exclamation" style="font-size: 10px;"></i>
                             <span id="header-lowstock-count">0 bajo</span>
                         </div>
@@ -228,9 +247,9 @@
                             Pulsa <strong style="color: var(--color-danger);">[-] Menos</strong> cuando vendas un pastelito.
                         </p>
                     </div>
-                    <!-- Refill all trigger -->
-                    <button id="btn-reset-all" class="btn-action-small">
-                        <i class="fa-solid fa-rotate-left"></i> Rellenar todo
+                    <!-- Stock manual de pasteles (v1.0.66): reemplaza "Rellenar todo" -->
+                    <button id="btn-cargar-pasteles" class="btn-action-small">
+                        <i class="fa-solid fa-boxes-stacked"></i> Cargar pasteles
                     </button>
                 </div>
                 <!-- Responsive Grid/Flex wrapper for catalog and checkout -->
@@ -243,25 +262,28 @@
 
                         <!-- Alert card when kitchen has dispatched items (confirm receipt) -->
                         <div id="dispatch-container" class="hidden">
-                            <!-- Dynamic injections from js/ui.js -->
+                            <!-- Dynamic injections from js/ui/ -->
                         </div>
 
                         <!-- Sticky Catalog Search and Filter Header -->
                         <div class="sticky-catalog-header">
                             <!-- Search bar input -->
                             <div id="search-bar-container">
-                                <!-- Dynamic search bar from js/ui.js -->
+                                <!-- Dynamic search bar from js/ui/ -->
                             </div>
 
                             <!-- PWA Category filter pills -->
                             <div id="category-filter-container" class="category-filter-bar">
-                                <!-- Dynamic tabs from js/ui.js -->
+                                <!-- Dynamic tabs from js/ui/ -->
                             </div>
                         </div>
 
+                        <!-- Combos en Bs fijos (js/combos.js), dibujados por renderCombosBar -->
+                        <div id="combos-bar" class="combos-bar hidden"></div>
+
                         <!-- Main dynamic stock control list -->
                         <div class="inventory-list" id="inventory-list">
-                            <!-- Dynamic injections from js/ui.js -->
+                            <!-- Dynamic injections from js/ui/ -->
                         </div>
                     </div>
 
@@ -269,11 +291,15 @@
                     <div class="local-checkout-col">
                         <!-- Active Customer Account / Cart -->
                         <div id="active-cart-container" class="hidden">
-                            <!-- Dynamic injections from js/ui.js -->
+                            <!-- Dynamic injections from js/ui/ -->
                         </div>
 
                         <!-- Day Close trigger -->
                         <div style="margin-top: 1.5rem;" id="day-close-trigger-section">
+                            <button id="btn-corte-turno-open" class="btn-touch" style="margin-bottom: 0.5rem; background: linear-gradient(135deg, #1E3A5F 0%, #0A1929 100%); border: 1.5px solid var(--color-gold); color: var(--color-gold); font-weight: 900; gap: 0.5rem; width: 100%;" title="Resumen y PDF del turno en curso. No cierra la jornada ni toca la vitrina.">
+                                <i class="fa-solid fa-scissors"></i>
+                                CORTE DE TURNO (SIN CERRAR EL DÍA)
+                            </button>
                             <button id="btn-cierre-dia-open" class="btn-touch btn-kitchen-deliver" style="background-color: var(--color-gold); color: #000000; font-weight: 900; gap: 0.5rem; width: 100%;">
                                 <i class="fa-solid fa-door-closed text-lg"></i>
                                 CERRAR JORNADA (CIERRE DE DÍA)
@@ -310,7 +336,7 @@
 
                 <!-- Replenishment orders list -->
                 <div id="kitchen-orders-container" class="stack-md">
-                    <!-- Dynamic injections from js/ui.js -->
+                    <!-- Dynamic injections from js/ui/ -->
                 </div>
             </section>
 
@@ -340,26 +366,26 @@
                             <div id="live-stat-ventas" style="margin-top: 0.25rem;">$0.00</div>
                         </div>
                         <div id="live-stat-total-real-card" style="background: rgba(16, 185, 129, 0.05); border: 1px solid rgba(16, 185, 129, 0.15); padding: 0.5rem; border-radius: 6px; text-align: center;">
-                            <div style="font-size: 8px; color: #A7F3D0; text-transform: uppercase; font-weight: 700;">Total Real (Hoy)</div>
+                            <div style="font-size: 8px; color: var(--color-success); text-transform: uppercase; font-weight: 700;">Total Real (Hoy)</div>
                             <div id="live-stat-total-real" style="margin-top: 0.25rem;">$0.00</div>
                         </div>
                     </div>
                     <!-- Live category breakdown -->
                     <div id="live-stat-categories" style="margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid rgba(255,255,255,0.06); display: grid; grid-template-columns: 1fr; gap: 0.4rem;">
-                        <!-- Dynamic injections from js/ui.js -->
+                        <!-- Dynamic injections from js/ui/ -->
                     </div>
                 </div>
 
                 <!-- Conciliación / Auditoría de Inventario y Caja -->
                 <div id="inventory-match-section" class="card-pantry hidden" style="padding: 1.25rem; margin-bottom: 1rem; border-color: var(--color-success-border); background-color: rgba(16, 185, 129, 0.02);">
-                    <!-- Dynamic reconciliation UI injected by js/ui.js -->
+                    <!-- Dynamic reconciliation UI injected by js/ui/ -->
                 </div>
             </section>
 
             <!-- ================= VIEW 5: CLIENTS AND TABLES ================= -->
             <section id="view-clientes" class="view-section hidden">
                 <!-- Sub-view switcher for Mesas vs Cuentas Activas vs Historial -->
-                <div class="sub-switch-nav" id="clientes-sub-nav" role="tablist" style="display: flex; gap: 0.25rem; background-color: rgba(0, 0, 0, 0.3); padding: 0.25rem; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.05); margin-bottom: 1rem;">
+                <div class="sub-switch-nav" id="clientes-sub-nav" role="tablist" style="display: flex; gap: 0.25rem; background-color: var(--v-0-0-0-3, rgba(0, 0, 0, 0.3)); padding: 0.25rem; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.05); margin-bottom: 1rem;">
                     <button id="btn-sub-mesas" class="active subnav-btn" role="tab" aria-selected="true" aria-controls="sub-view-mesas">
                         <i class="fa-solid fa-table-cells-large"></i> <span>1. MESAS</span>
                     </button>
@@ -376,7 +402,7 @@
                     <!-- Tables grid card -->
                     <div class="card-pantry" style="padding: 1.25rem; margin-bottom: 1rem;">
                         <div id="tables-grid-container">
-                            <!-- Dynamic tables grid injected by js/ui.js -->
+                            <!-- Dynamic tables grid injected by js/ui/ -->
                         </div>
                     </div>
                 </div>
@@ -385,9 +411,16 @@
                 <div id="sub-view-cuentas" class="hidden">
                     <!-- Active/Unpaid accounts card -->
                     <div class="card-pantry" style="padding: 1.25rem; margin-bottom: 1rem;">
-                        <h3 style="font-family: var(--font-serif); font-weight: 900; color: var(--color-gold); font-size: 1.125rem; margin-bottom: 0.5rem; display: flex; align-items: center; gap: 0.5rem;">
-                            <i class="fa-solid fa-utensils"></i> Cuentas Activas (Consumiendo)
-                        </h3>
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem;">
+                            <h3 style="font-family: var(--font-serif); font-weight: 900; color: var(--color-gold); font-size: 1.125rem; margin: 0; display: flex; align-items: center; gap: 0.5rem;">
+                                <i class="fa-solid fa-utensils"></i> Cuentas Activas (Consumiendo)
+                            </h3>
+                            <!-- Refresco manual: vuelve a leer las cuentas y reconecta el tiempo real -->
+                            <button type="button" id="btn-refresh-cuentas" title="Actualizar cuentas" aria-label="Actualizar cuentas"
+                                style="flex-shrink: 0; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.35rem 0.7rem; border-radius: 999px; border: 1px solid var(--color-gold); background: transparent; color: var(--color-gold); font-size: 0.8rem; font-weight: 700; cursor: pointer;">
+                                <i class="fa-solid fa-rotate"></i> Actualizar
+                            </button>
+                        </div>
                         <p class="card-desc">
                             Clientes y mesas que siguen consumiendo y aún no han pagado.
                         </p>
@@ -404,9 +437,19 @@
                         <h3 style="font-family: var(--font-serif); font-weight: 900; color: var(--color-success); font-size: 1.125rem; margin-bottom: 0.5rem; display: flex; align-items: center; gap: 0.5rem;">
                             <i class="fa-solid fa-clock-rotate-left"></i> Historial de Cierres por Cliente (Pagados)
                         </h3>
-                        <p class="card-desc">
+                        <p class="card-desc" id="hist-day-desc">
                             Cuentas que ya fueron cobradas y cerradas en la jornada de hoy.
                         </p>
+                        <button type="button" class="hist-day-btn btn-open-delivery-notes" style="margin-bottom: 0.6rem;">
+                            <i class="fa-solid fa-truck-ramp-box"></i> Notas de entrega
+                        </button>
+                        <div class="hist-day-bar hidden">
+                            <label for="hist-day-input"><i class="fa-solid fa-calendar-day"></i> Ver el día:</label>
+                            <input type="date" id="hist-day-input" class="hist-day-input">
+                            <button type="button" id="hist-day-prev" class="hist-day-btn" title="Día anterior">◀</button>
+                            <button type="button" id="hist-day-next" class="hist-day-btn" title="Día siguiente">▶</button>
+                            <button type="button" id="hist-day-today" class="hist-day-btn hist-day-today">Hoy</button>
+                        </div>
                         <div id="clientes-pagados-container" class="stack-md">
                             <!-- Dynamic paid closures history -->
                         </div>
@@ -445,7 +488,7 @@
 
                 <!-- Debts list -->
                 <div id="debts-list" class="client-ledger-container" style="margin-top: 1rem;">
-                    <!-- Dynamic items from js/ui.js -->
+                    <!-- Dynamic items from js/ui/ -->
                 </div>
             </section>
 
@@ -497,7 +540,7 @@
                         <div class="card-pantry" style="padding: 1.25rem;">
                             <h4 style="font-size: 11px; font-weight: 900; color: var(--color-gold); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.75rem;">Tabla de Cambio Rápido</h4>
                             <div id="conversion-quick-table" class="stack-sm">
-                                <!-- Injected dynamically by js/ui.js -->
+                                <!-- Injected dynamically by js/ui/ -->
                             </div>
                         </div>
                     </div>
@@ -519,19 +562,19 @@
                         <div class="expenses-container" id="daily-expenses-section" style="margin-bottom: 0;">
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
                                 <h3 class="history-title">Gastos del Local</h3>
-                                <span style="font-size: 0.75rem; font-weight: 700; color: #FCA5A5;" id="expense-total">$0.00</span>
+                                <span style="font-size: 0.75rem; font-weight: 700; color: var(--color-danger);" id="expense-total">$0.00</span>
                             </div>
                             
                             <form id="add-expense-form" style="display: flex; gap: 0.375rem; margin-bottom: 0.75rem;">
                                 <input type="text" id="expense-desc-input" required placeholder="Descripción (ej: Bolsas)" class="form-input" style="flex: 2; height: 38px; font-size: 0.75rem;">
                                 <input type="number" id="expense-amount-input" step="0.01" required placeholder="Monto ($)" class="form-input" style="flex: 1; height: 38px; font-size: 0.75rem;">
-                                <button type="submit" class="btn-action-small" style="height: 38px; background-color: var(--color-danger-bg); border-color: var(--color-danger-border); color: #FCA5A5; display: flex; align-items: center; justify-content: center;">
+                                <button type="submit" class="btn-action-small" style="height: 38px; background-color: var(--color-danger-bg); border-color: var(--color-danger-border); color: var(--color-danger); display: flex; align-items: center; justify-content: center;">
                                     <i class="fa-solid fa-plus"></i>
                                 </button>
                             </form>
                             
                             <div id="expense-list" class="expense-list">
-                                <!-- Dynamic items from js/ui.js -->
+                                <!-- Dynamic items from js/ui/ -->
                             </div>
                         </div>
 
@@ -539,12 +582,12 @@
                         <div class="history-container hidden" id="sales-history-section" style="margin-bottom: 0;">
                             <div class="history-header">
                                 <h3 class="history-title">Registro de Ventas</h3>
-                                <button id="btn-clear-sales" class="btn-action-small" style="border-color: var(--color-danger-border); color: #FCA5A5; background-color: var(--color-danger-bg);">
+                                <button id="btn-clear-sales" class="btn-action-small" style="border-color: var(--color-danger-border); color: var(--color-danger); background-color: var(--color-danger-bg);">
                                     <i class="fa-solid fa-trash-can"></i> Limpiar Caja
                                 </button>
                             </div>
                             <div id="history-list" class="history-list">
-                                <!-- Dynamic items from js/ui.js -->
+                                <!-- Dynamic items from js/ui/ -->
                             </div>
                         </div>
 
@@ -570,8 +613,32 @@
                     </p>
                 </div>
 
+                <button type="button" class="hist-day-btn btn-open-delivery-notes" style="margin-top: 0.75rem;">
+                    <i class="fa-solid fa-truck-ramp-box"></i> Notas de entrega
+                </button>
                 <div id="pedidos-online-list" style="margin-top: 1rem;">
-                    <!-- Dynamic items from js/ui.js -->
+                    <!-- Dynamic items from js/ui/ -->
+                </div>
+
+                <!-- Wifi de clientes (js/wifi.js): clave de la red de invitados y registros de casalucenzo.com/wifi -->
+                <div id="wifi-panel" class="card-pantry" style="padding: 1.25rem; margin-top: 2rem;">
+                    <h3 style="margin: 0 0 0.25rem; font-size: 1.05rem;"><i class="fa-solid fa-wifi" style="color: var(--color-gold);"></i> Wifi de clientes <span id="wifi-count" style="color: var(--color-text-muted); font-weight: 500;"></span></h3>
+                    <p class="section-subtitle" style="margin: 0 0 1rem;">Los clientes escanean el QR, se registran en casalucenzo.com/wifi y la página les muestra esta clave. Cámbiala aquí cuando la cambies en el router.</p>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; align-items: end;">
+                        <label style="display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.75rem; color: var(--color-text-muted);">Nombre de la red
+                            <input id="wifi-red" type="text" maxlength="32" class="form-input" placeholder="Casa Lucenzo Invitados">
+                        </label>
+                        <label style="display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.75rem; color: var(--color-text-muted);">Clave del wifi
+                            <input id="wifi-clave" type="text" maxlength="63" class="form-input" autocomplete="off" placeholder="Mínimo 8 caracteres">
+                        </label>
+                        <button id="wifi-save" type="button" class="btn-form-submit" style="margin-top: 0;">Guardar clave</button>
+                    </div>
+                    <p id="wifi-msg" class="hidden" style="margin: 0.75rem 0 0; font-size: 0.8rem; font-weight: 600;"></p>
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 1.25rem;">
+                        <strong style="font-size: 0.9rem;">Clientes registrados</strong>
+                        <button id="wifi-export" type="button" class="btn-action-small"><i class="fa-solid fa-download"></i> Descargar lista</button>
+                    </div>
+                    <div id="wifi-registros-list" style="margin-top: 0.5rem;"></div>
                 </div>
             </section>
             <!-- Page Footer with Copyright & Seal -->
@@ -634,6 +701,10 @@
                         <i class="fa-solid fa-sack-dollar"></i>
                         <span>Ganancias</span>
                     </button>
+                    <button id="admin-tab-btn-rent" class="admin-tab-btn">
+                        <i class="fa-solid fa-scale-balanced"></i>
+                        <span>Rentabilidad</span>
+                    </button>
                     <div class="admin-sidebar-section-label">Sistema</div>
                     <button id="admin-tab-btn-devices" class="admin-tab-btn">
                         <i class="fa-solid fa-network-wired"></i>
@@ -686,7 +757,7 @@
                         <!-- KPI Cards Grid -->
                         <div class="admin-kpi-grid">
                             <!--
-                                Los `-bs` y `-delta` los rellena renderStats() en js/ui.js y
+                                Los `-bs` y `-delta` los rellena renderStats() en js/ui/ y
                                 arrancan ocultos a propósito: el delta SOLO aparece cuando el
                                 dataset abarca la semana completa (ver `opts.fullHistory`). En
                                 el resto de las llamadas el `salesLog` local es el turno actual,
@@ -730,8 +801,11 @@
 
                         <!-- Critical Stock Alerts (Shown dynamically if products are low on stock) -->
                         <div id="admin-critical-stock-container" class="hidden" style="margin-top: 1rem; width: 100%;">
-                            <!-- Injected by js/ui.js -->
+                            <!-- Injected by js/ui/ -->
                         </div>
+
+                        <!-- Ventas con precio que no cuadra (migración 050): js/ui/estadisticas.js renderSalePriceAlerts() -->
+                        <div id="admin-price-alerts-container" class="hidden" style="margin-top: 1rem; width: 100%;"></div>
 
                         <!-- Metrics / Charts grid -->
                         <div class="admin-dashboard-row">
@@ -745,13 +819,13 @@
                                     <div>
                                         <div style="font-size: 9px; font-weight: 700; color: var(--color-text-muted); text-transform: uppercase; margin-bottom: 0.5rem;">Favoritos del Día (Hoy)</div>
                                         <div id="admin-favorites-daily" class="admin-favorites-grid">
-                                            <!-- Injected by js/ui.js -->
+                                            <!-- Injected by js/ui/ -->
                                         </div>
                                     </div>
                                     <div style="margin-top: 0.25rem;">
                                         <div style="font-size: 9px; font-weight: 700; color: var(--color-text-muted); text-transform: uppercase; margin-bottom: 0.5rem;">Favoritos de la Semana (Últimos 7 días)</div>
                                         <div id="admin-favorites-weekly" class="admin-favorites-grid">
-                                            <!-- Injected by js/ui.js -->
+                                            <!-- Injected by js/ui/ -->
                                         </div>
                                     </div>
                                 </div>
@@ -763,7 +837,7 @@
                                     <i class="fa-solid fa-chart-simple"></i> Reporte de Ventas Semanales
                                 </h4>
                                 <div id="stats-chart-content" class="chart-container" style="margin-top: 0.5rem;">
-                                    <!-- Injected by js/ui.js -->
+                                    <!-- Injected by js/ui/ -->
                                 </div>
                             </div>
                         </div>
@@ -784,7 +858,7 @@
                                     </div>
                                 </h4>
                                 <div id="hourly-chart-content" style="margin-top: 0.5rem;">
-                                    <!-- Injected by js/ui.js -->
+                                    <!-- Injected by js/ui/ -->
                                 </div>
                             </div>
                         </div>
@@ -803,7 +877,7 @@
                                     </div>
                                 </h4>
                                 <div id="payment-methods-content" style="margin-top: 0.5rem; display: flex; flex-direction: column; gap: 0.8rem;">
-                                    <!-- Injected by js/ui.js -->
+                                    <!-- Injected by js/ui/ -->
                                 </div>
                             </div>
                             
@@ -819,7 +893,7 @@
                                     </div>
                                 </h4>
                                 <div id="category-performance-content" style="margin-top: 0.5rem; display: flex; flex-direction: column; gap: 0.8rem;">
-                                    <!-- Injected by js/ui.js -->
+                                    <!-- Injected by js/ui/ -->
                                 </div>
                             </div>
                         </div>
@@ -836,7 +910,7 @@
                                     <button id="btn-recent-activity-ver-todo" class="btn-action-small" style="font-size: 9px; padding: 2px 8px;">Ver todo</button>
                                 </h4>
                                 <div id="admin-recent-activity-content" style="margin-top: 0.5rem;">
-                                    <!-- Injected by js/ui.js: renderRecentActivity() -->
+                                    <!-- Injected by js/ui/: renderRecentActivity() -->
                                 </div>
                             </div>
                         </div>
@@ -909,6 +983,8 @@
                                         <label class="form-label">Categoría</label>
                                         <select id="new-category" class="form-select" style="height: 32px; font-size: 0.75rem; padding: 0.25rem 0.5rem;">
                                             <option value="pastelitos">Pastelitos</option>
+                                            <option value="empanadas">Empanadas</option>
+                                            <option value="minis">Minis</option>
                                             <option value="bebidas">Bebidas</option>
                                             <option value="dulces">Dulces</option>
                                         </select>
@@ -939,9 +1015,21 @@
                             <div class="admin-dashboard-card" style="display: flex; flex-direction: column; max-height: 430px;">
                                 <h4 style="font-size: 11px; font-weight: 900; color: var(--color-gold); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem; border-bottom: 1px dashed rgba(255,255,255,0.08); padding-bottom: 0.5rem; display: flex; align-items: center; justify-content: space-between;">
                                     <span><i class="fa-solid fa-list"></i> Productos en Menú</span>
+                                    <span id="settings-products-count" style="font-size: 10px; opacity: .7; font-weight: 700;"></span>
                                 </h4>
+                                <div style="display: flex; gap: 0.5rem; margin-bottom: 0.5rem; flex-wrap: wrap;">
+                                    <input type="search" id="settings-products-search" placeholder="🔍 Buscar producto..." autocomplete="off" style="flex: 2 1 140px; min-width: 0; min-height: 36px; padding: 0 0.6rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.25); color: #fff; font-size: 13px;">
+                                    <select id="settings-products-cat" style="flex: 1 1 110px; min-width: 0; min-height: 36px; padding: 0 0.4rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.25); color: #fff; font-size: 13px;">
+                                        <option value="">Todas</option>
+                                        <option value="pastelitos">Pastelitos</option>
+                                        <option value="bebidas">Bebidas</option>
+                                        <option value="dulces">Dulces</option>
+                                        <option value="empanadas">Empanadas</option>
+                                        <option value="minis">Minis</option>
+                                    </select>
+                                </div>
                                 <div id="settings-products-list" style="overflow-y: auto; flex: 1; padding-right: 0.25rem;">
-                                    <!-- Injected by js/ui.js -->
+                                    <!-- Injected by js/ui/ -->
                                 </div>
                             </div>
                         </div>
@@ -964,7 +1052,7 @@
                                 Usa el escudo verde para autorizar de forma permanente un dispositivo de confianza, o la puerta roja para sacarlo de línea al instante.
                             </p>
                             <div id="settings-devices-list" class="stack-sm">
-                                <!-- Injected by js/ui.js -->
+                                <!-- Injected by js/ui/ -->
                             </div>
                         </div>
                     </div>
@@ -996,7 +1084,7 @@
                                         </tr>
                                     </thead>
                                     <tbody id="admin-logs-tbody">
-                                        <!-- Injected by js/ui.js -->
+                                        <!-- Injected by js/ui/ -->
                                     </tbody>
                                 </table>
                             </div>
@@ -1022,11 +1110,11 @@
                                 </h4>
                                 
                                 <!-- Add Insumo Form -->
-                                <form id="form-add-cost-insumo" style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.08); border-radius: var(--radius-md); padding: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem;">
+                                <form id="form-add-cost-insumo" style="background: var(--v-0-0-0-25, rgba(0, 0, 0, 0.25)); border: 1px solid rgba(255,255,255,0.08); border-radius: var(--radius-md); padding: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem;">
                                     <div style="font-size: 10px; font-weight: 800; color: var(--color-gold); text-transform: uppercase;">+ Registrar Compra de Insumo</div>
                                     <div style="display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 0.5rem;">
                                         <input type="text" id="cost-insumo-name" placeholder="Ej: Aceite, Harina, Queso" required class="form-input" style="height: 32px; font-size: 0.75rem;">
-                                        <select id="cost-insumo-type" class="form-input" style="height: 32px; font-size: 0.75rem; background: var(--color-bg-dark); color: white;">
+                                        <select id="cost-insumo-type" class="form-input" style="height: 32px; font-size: 0.75rem; background: var(--color-bg-dark); color: var(--color-white);">
                                             <option value="solid">Sólido (kg)</option>
                                             <option value="liquid">Líquido (L)</option>
                                             <option value="unit">Unidad (unid.)</option>
@@ -1050,7 +1138,7 @@
                                 <!-- List of Insumos with Unit Costs -->
                                 <div style="overflow-y: auto; max-height: 280px;">
                                     <div id="cost-insumos-list-container">
-                                        <!-- Injected dynamically by js/ui.js -->
+                                        <!-- Injected dynamically by js/ui/ -->
                                     </div>
                                 </div>
                             </div>
@@ -1062,10 +1150,10 @@
                                 </h4>
 
                                 <!-- Product Selector & Selling Price Input -->
-                                <div style="display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 0.75rem; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.08); border-radius: var(--radius-md); padding: 0.75rem;">
+                                <div style="display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 0.75rem; background: var(--v-0-0-0-25, rgba(0, 0, 0, 0.25)); border: 1px solid rgba(255,255,255,0.08); border-radius: var(--radius-md); padding: 0.75rem;">
                                     <div>
                                         <label class="form-label" style="font-size: 9px; font-weight: 800; color: var(--color-gold);">SELECCIONAR PRODUCTO</label>
-                                        <select id="cost-calc-product-select" class="form-input" style="height: 36px; font-size: 0.8rem; font-weight: 700; background: var(--color-bg-dark); color: white;">
+                                        <select id="cost-calc-product-select" class="form-input" style="height: 36px; font-size: 0.8rem; font-weight: 700; background: var(--color-bg-dark); color: var(--color-white);">
                                             <!-- Injected dynamically -->
                                         </select>
                                     </div>
@@ -1077,7 +1165,7 @@
 
                                 <!-- Financial Results Card (Net Profit, Cost, Margin %, Tray Profit) -->
                                 <div id="cost-financial-results-container">
-                                    <!-- Injected dynamically by js/ui.js -->
+                                    <!-- Injected dynamically by js/ui/ -->
                                 </div>
                             </div>
 
@@ -1147,6 +1235,43 @@
                         <div id="admin-pnl-container">
                             <div style="font-size:0.85rem; color:var(--color-text-muted); text-align:center; padding:1.5rem 0;">Cargando resumen...</div>
                         </div>
+                    </div>
+                </div>
+
+                <!-- PANEL 5.9: RENTABILIDAD (ventas - costo proveedores, por categoría, reparto %) -->
+                <div id="admin-panel-rent" class="admin-panel">
+                    <div class="admin-panel-header">
+                        <h3 class="panel-title">Rentabilidad</h3>
+                        <div class="rent-toolbar">
+                            <div class="segmented" id="rent-mode-toggle">
+                                <button class="segmented-btn active" data-mode="day">Día</button>
+                                <button class="segmented-btn" data-mode="week">Semana</button>
+                                <button class="segmented-btn" data-mode="month">Mes</button>
+                                <button class="segmented-btn" data-mode="range">Rango</button>
+                            </div>
+                            <div class="rent-nav" id="rent-nav">
+                                <button id="btn-rent-prev" class="btn-action-small" aria-label="Anterior"><i class="fa-solid fa-chevron-left"></i></button>
+                                <span id="rent-period-label" class="rent-period-label"></span>
+                                <button id="btn-rent-next" class="btn-action-small" aria-label="Siguiente"><i class="fa-solid fa-chevron-right"></i></button>
+                            </div>
+                            <div class="rent-range hidden" id="rent-range">
+                                <input type="date" id="rent-range-from" class="form-input">
+                                <span>a</span>
+                                <input type="date" id="rent-range-to" class="form-input">
+                                <button id="btn-rent-range-apply" class="btn-action-small">Ver</button>
+                            </div>
+                            <button id="btn-rent-refresh" class="btn-action-small"><i class="fa-solid fa-rotate"></i> Refrescar</button>
+                            <button id="btn-rent-pdf" class="btn-action-small" style="background:#c0392b;color:#fff;border-color:#c0392b;"><i class="fa-solid fa-file-pdf"></i> PDF</button>
+                        </div>
+                    </div>
+                    <div class="admin-panel-body">
+                        <div id="admin-rent-container">
+                            <div style="font-size:0.85rem; color:var(--color-text-muted); text-align:center; padding:1.5rem 0;">Cargando rentabilidad...</div>
+                        </div>
+                        <div id="admin-rent-fijos" class="rent-card"></div>
+                        <div id="admin-rent-resumen" class="rent-card"></div>
+                        <div id="admin-rent-reparto" class="rent-card"></div>
+                        <div id="admin-rent-costs" class="rent-card"></div>
                     </div>
                 </div>
 
@@ -1228,7 +1353,7 @@ Puedo ayudarte a revisar ventas, verificar stock, agregar gastos o modificar pre
                                 </div>
 
                                 <div style="margin-top: 1rem; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 0.75rem;">
-                                    <button id="btn-factory-reset" style="width: 100%; min-height: 32px; border-radius: var(--radius-md); border: 1px solid var(--color-danger); background-color: var(--color-danger-bg); color: #FCA5A5; font-weight: 700; cursor: pointer; font-size: 0.7rem; text-transform: uppercase;">
+                                    <button id="btn-factory-reset" style="width: 100%; min-height: 32px; border-radius: var(--radius-md); border: 1px solid var(--color-danger); background-color: var(--color-danger-bg); color: var(--color-danger); font-weight: 700; cursor: pointer; font-size: 0.7rem; text-transform: uppercase;">
                                         Reiniciar de Fábrica
                                     </button>
                                 </div>
@@ -1247,7 +1372,7 @@ Puedo ayudarte a revisar ventas, verificar stock, agregar gastos o modificar pre
                                     
                                     <!-- Dynamic Users List Container -->
                                     <div id="users-management-list" style="display: flex; flex-direction: column; gap: 0.4rem; max-height: 200px; overflow-y: auto; padding-right: 2px;">
-                                        <!-- Injected dynamically by js/app.js -->
+                                        <!-- Injected dynamically by js/app/ -->
                                     </div>
                                 </div>
 
@@ -1261,7 +1386,7 @@ Puedo ayudarte a revisar ventas, verificar stock, agregar gastos o modificar pre
                                     </p>
                                     <form id="admin-pin-config-form" class="stack-sm">
                                         <div style="display: flex; gap: 0.5rem; align-items: center;">
-                                            <select id="select-admin-target-user" class="form-input" style="height: 34px; font-size: 0.78rem; font-weight: 700; background: rgba(0,0,0,0.4); color: white; border: 1px solid rgba(255,255,255,0.15); border-radius: var(--radius-md); flex: 1;">
+                                            <select id="select-admin-target-user" class="form-input" style="height: 34px; font-size: 0.78rem; font-weight: 700; background: var(--v-0-0-0-4, rgba(0, 0, 0, 0.4)); color: var(--color-white); border: 1px solid rgba(255,255,255,0.15); border-radius: var(--radius-md); flex: 1;">
                                                 <option value="">Cargando usuarios...</option>
                                             </select>
                                             <input type="password" id="input-admin-quick-pin" maxlength="4" pattern="[0-9]{4}" inputmode="numeric" placeholder="4 dígitos (ej: 4321)" class="form-input" style="height: 34px; font-size: 0.85rem; font-family: var(--font-mono); text-align: center; width: 140px;" required>
@@ -1328,7 +1453,7 @@ Puedo ayudarte a revisar ventas, verificar stock, agregar gastos o modificar pre
                         <label class="form-label with-icon">
                             <i class="fa-solid fa-tag" style="color: var(--color-gold);"></i> NOMBRE DEL PRODUCTO
                         </label>
-                        <input type="text" id="edit-prod-name" required class="form-input" style="height: 40px; font-size: 0.9rem; font-weight: 700; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: var(--radius-md); color: var(--color-white); padding: 0 0.75rem;">
+                        <input type="text" id="edit-prod-name" required class="form-input" style="height: 40px; font-size: 0.9rem; font-weight: 700; background: var(--v-0-0-0-3, rgba(0, 0, 0, 0.3)); border: 1px solid rgba(255,255,255,0.15); border-radius: var(--radius-md); color: var(--color-white); padding: 0 0.75rem;">
                     </div>
 
                     <!-- Price ($) & Realtime (Bs.) Conversion + Category -->
@@ -1337,7 +1462,7 @@ Puedo ayudarte a revisar ventas, verificar stock, agregar gastos o modificar pre
                             <label class="form-label with-icon">
                                 <i class="fa-solid fa-dollar-sign" style="color: #10B981;"></i> PRECIO ($)
                             </label>
-                            <input type="number" id="edit-prod-price" required step="0.01" min="0" class="form-input" style="height: 40px; font-size: 0.95rem; font-weight: 900; color: var(--color-gold); background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: var(--radius-md); padding: 0 0.75rem;">
+                            <input type="number" id="edit-prod-price" required step="0.01" min="0" class="form-input" style="height: 40px; font-size: 0.95rem; font-weight: 900; color: var(--color-gold); background: var(--v-0-0-0-3, rgba(0, 0, 0, 0.3)); border: 1px solid rgba(255,255,255,0.15); border-radius: var(--radius-md); padding: 0 0.75rem;">
                             <div id="edit-prod-price-bs" style="font-size: 11px; font-weight: 700; color: #10B981; margin-top: 0.35rem; font-family: var(--font-mono); display: flex; align-items: center; gap: 0.25rem;">
                                 <i class="fa-solid fa-calculator" style="font-size: 9px;"></i> ≈ Bs. 0.00
                             </div>
@@ -1347,8 +1472,10 @@ Puedo ayudarte a revisar ventas, verificar stock, agregar gastos o modificar pre
                             <label class="form-label with-icon">
                                 <i class="fa-solid fa-layer-group" style="color: var(--color-gold);"></i> CATEGORÍA
                             </label>
-                            <select id="edit-prod-category" class="form-input" style="height: 40px; font-size: 0.85rem; font-weight: 700; background: rgba(0,0,0,0.3); color: white; border: 1px solid rgba(255,255,255,0.15); border-radius: var(--radius-md); padding: 0 0.5rem;">
+                            <select id="edit-prod-category" class="form-input" style="height: 40px; font-size: 0.85rem; font-weight: 700; background: var(--v-0-0-0-3, rgba(0, 0, 0, 0.3)); color: var(--color-white); border: 1px solid rgba(255,255,255,0.15); border-radius: var(--radius-md); padding: 0 0.5rem;">
                                 <option value="pastelitos">Pastelitos</option>
+                                <option value="empanadas">Empanadas</option>
+                                <option value="minis">Minis</option>
                                 <option value="bebidas">Bebidas</option>
                                 <option value="dulces">Dulces</option>
                             </select>
@@ -1358,9 +1485,20 @@ Puedo ayudarte a revisar ventas, verificar stock, agregar gastos o modificar pre
                     <!-- Production Cost (Bs) paid to a third-party producer -->
                     <div class="form-field">
                         <label class="form-label with-icon">
-                            <i class="fa-solid fa-hand-holding-dollar" style="color: #F87171;"></i> COSTO PRODUCCIÓN (Bs)
+                            <i class="fa-solid fa-hand-holding-dollar" style="color: var(--color-danger);"></i> COSTO PRODUCCIÓN (Bs)
                         </label>
-                        <input type="number" id="edit-prod-cost" step="0.01" min="0" class="form-input" style="height: 40px; font-size: 0.95rem; font-weight: 900; color: #F87171; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: var(--radius-md); padding: 0 0.75rem;">
+                        <input type="number" id="edit-prod-cost" step="0.01" min="0" class="form-input" style="height: 40px; font-size: 0.95rem; font-weight: 900; color: var(--color-danger); background: var(--v-0-0-0-3, rgba(0, 0, 0, 0.3)); border: 1px solid rgba(255,255,255,0.15); border-radius: var(--radius-md); padding: 0 0.75rem;">
+                    </div>
+
+                    <!-- Optional fixed bolívar price: when set, the caja charges this in Bs and leaves PRECIO ($) untouched -->
+                    <div class="form-field">
+                        <label class="form-label with-icon">
+                            <i class="fa-solid fa-lock" style="color: #10B981;"></i> PRECIO FIJO EN BS (opcional)
+                        </label>
+                        <input type="number" id="edit-prod-price-bs-fixed" step="0.01" min="0" placeholder="Vacío = se cobra el precio en $" class="form-input" style="height: 40px; font-size: 0.95rem; font-weight: 900; color: #10B981; background: var(--v-0-0-0-3, rgba(0, 0, 0, 0.3)); border: 1px solid rgba(255,255,255,0.15); border-radius: var(--radius-md); padding: 0 0.75rem;">
+                        <div id="edit-prod-price-bs-fixed-hint" style="font-size: 11px; font-weight: 700; color: var(--color-text-muted); margin-top: 0.35rem; font-family: var(--font-mono);">
+                            Vacío: se cobra el precio en dólares.
+                        </div>
                     </div>
 
                     <!-- Color-Coded Metrics: Stock (Green), Max (Gold), Alert Min (Amber) with Stepper (-) and (+) buttons -->
@@ -1462,7 +1600,7 @@ Puedo ayudarte a revisar ventas, verificar stock, agregar gastos o modificar pre
                 </button>
             </div>
             <div class="modal-body" id="day-close-modal-body">
-                <!-- Dynamic summaries injected by js/ui.js -->
+                <!-- Dynamic summaries injected by js/ui/ -->
             </div>
             <div class="modal-footer" style="display: flex; flex-direction: column; gap: 0.5rem; width: 100%;">
                 <button id="btn-cierre-dia-pdf" class="btn-touch" style="width: 100%; height: 44px; min-height: 44px; background-color: var(--color-gold); color: #000000; border-radius: var(--radius-md); font-weight: 900; font-size: 0.875rem; border: none; display: flex; align-items: center; justify-content: center; gap: 0.35rem; cursor: pointer; text-transform: uppercase;">
@@ -1519,7 +1657,7 @@ Puedo ayudarte a revisar ventas, verificar stock, agregar gastos o modificar pre
                     </button>
                 </form>
                 
-                <div id="pin-lockout-banner" class="hidden" style="margin-top: 0.5rem; padding: 0.5rem; border-radius: var(--radius-md); background: rgba(239, 68, 68, 0.15); border: 1px solid var(--color-danger); color: #FCA5A5; font-size: 11px; font-weight: 800; text-align: center;">
+                <div id="pin-lockout-banner" class="hidden" style="margin-top: 0.5rem; padding: 0.5rem; border-radius: var(--radius-md); background: rgba(239, 68, 68, 0.15); border: 1px solid var(--color-danger); color: var(--color-danger); font-size: 11px; font-weight: 800; text-align: center;">
                 </div>
             </div>
 
@@ -1556,9 +1694,9 @@ Puedo ayudarte a revisar ventas, verificar stock, agregar gastos o modificar pre
             </div>
 
             <!-- Stepper / Manual Input -->
-            <div style="display: flex; align-items: center; justify-content: center; gap: 0.75rem; background: rgba(0,0,0,0.3); padding: 0.6rem; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.05);">
+            <div style="display: flex; align-items: center; justify-content: center; gap: 0.75rem; background: var(--v-0-0-0-3, rgba(0, 0, 0, 0.3)); padding: 0.6rem; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.05);">
                 <button id="qty-modal-minus" style="width: 38px; height: 38px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.15); background: rgba(255,255,255,0.05); color: var(--color-white); font-size: 1.1rem; font-weight: 800; cursor: pointer;">-</button>
-                <input type="tel" id="qty-modal-input" value="1" min="0" max="99" inputmode="numeric" pattern="[0-9]*" style="width: 60px; height: 38px; text-align: center; font-size: 1.25rem; font-weight: 900; color: var(--color-gold); background: rgba(0,0,0,0.4); border: 1.5px solid var(--color-gold); border-radius: 6px; outline: none; font-family: monospace;">
+                <input type="tel" id="qty-modal-input" value="1" min="0" max="99" inputmode="numeric" pattern="[0-9]*" style="width: 60px; height: 38px; text-align: center; font-size: 1.25rem; font-weight: 900; color: var(--color-gold); background: var(--v-0-0-0-4, rgba(0, 0, 0, 0.4)); border: 1.5px solid var(--color-gold); border-radius: 6px; outline: none; font-family: monospace;">
                 <button id="qty-modal-plus" style="width: 38px; height: 38px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.15); background: rgba(255,255,255,0.05); color: var(--color-white); font-size: 1.1rem; font-weight: 800; cursor: pointer;">+</button>
             </div>
 

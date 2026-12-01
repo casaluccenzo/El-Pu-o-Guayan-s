@@ -10,7 +10,7 @@
 
 const WEEKDAY_LABELS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
-// Local re-implementation of js/ui.js's parseUTCTimestamp: Supabase returns
+// Local re-implementation of js/ui/'s parseUTCTimestamp: Supabase returns
 // "YYYY-MM-DD HH:mm:ss" (no zone) for some rows and ISO-with-Z for others;
 // treat the zone-less form as UTC so this matches how the rest of the app
 // interprets the same column.
@@ -24,6 +24,20 @@ function parseTimestamp(timestampStr) {
         }
     }
     return new Date(cleanStr);
+}
+
+/**
+ * Costo en Bs de UNA unidad de un producto con una tasa dada.
+ * Si el producto tiene costo en dólares (products.cost_usd, migración 049),
+ * se convierte con esa tasa: así el costo en Bs sigue al dólar. Si no, se usa
+ * el costo fijo en Bs (products.cost). Nunca toca products.price.
+ */
+function productCostBs(prod, rate) {
+    if (!prod) return 0;
+    const usd = parseFloat(prod.cost_usd);
+    const r = parseFloat(rate);
+    if (usd > 0 && r > 0) return Math.round(usd * r * 100) / 100;
+    return parseFloat(prod.cost) || 0;
 }
 
 function dateKey(d) {
@@ -222,7 +236,8 @@ function estimateProductionCost(sales = [], products = [], bcvRate = 1) {
             const pid = s.productId || s.product_id;
             if (!pid || pid === 'abono') return sum;
             const prod = productById[pid];
-            const c = prod && prod.cost ? parseFloat(prod.cost) : 0;
+            const r = parseFloat(s.bcv_rate) > 0 ? parseFloat(s.bcv_rate) : rate;
+            const c = productCostBs(prod, r);
             return sum + (c > 0 ? c : 0);
         }, 0);
 
@@ -246,7 +261,8 @@ const PNL_CATEGORY_META = {
     pasteles: { label: '🥐 Pasteles y Repostería', order: 1 },
     bebidas:  { label: '🥤 Bebidas',               order: 2 },
     dulces:   { label: '🍬 Dulces',                order: 3 },
-    otros:    { label: '📦 Otros / Varios',         order: 4 }
+    otros:    { label: '📦 Otros / Varios',         order: 4 },
+    extra:    { label: '🛍️ Productos extra',        order: 5 }
 };
 
 const EXPENSE_CATEGORY_META = {
@@ -260,13 +276,15 @@ const PRODUCT_NAME_CLEAN_RE = /\s*\[.*\](\s*\(Pagado(?: - .*?)?\))?$/;
 
 function resolvePnlCategory(sale, productById) {
     const pid = sale.productId || sale.product_id;
+    // Producto extra (comprado afuera, ver Combos.EXTRA): su propia categoría.
+    if (pid === 'extra') return 'extra';
     const prod = pid ? productById[pid] : null;
     let cat = prod ? prod.category : '';
     if (!cat || cat === 'otros') {
         const n = (sale.name || '').toLowerCase();
         cat = /malta|refresco|agua|jugo/.test(n) ? 'bebidas' : 'pastelitos';
     }
-    if (cat === 'pastelitos') return 'pasteles';
+    if (cat === 'pastelitos' || cat === 'empanadas') return 'pasteles';
     if (cat === 'bebidas' || cat === 'dulces') return cat;
     return 'otros';
 }
@@ -301,9 +319,14 @@ function aggregatePnl(sales = [], expenses = [], products = [], opts = {}) {
     const merch = [];
     let abonoCount = 0;
     let abonoUsd = 0;
+    let deliveryCount = 0;
+    let deliveryUsd = 0;
     (sales || []).forEach(s => {
         const pid = s.productId || s.product_id;
         if (pid === 'abono') { abonoCount += 1; abonoUsd += parseFloat(s.price) || 0; return; }
+        // Delivery: lo cobra la caja pero es del motorizado (ver Combos.DELIVERY),
+        // así que no es venta del local ni ganancia.
+        if (pid === 'delivery') { deliveryCount += 1; deliveryUsd += parseFloat(s.price) || 0; return; }
         merch.push(s);
     });
 
@@ -397,6 +420,7 @@ function aggregatePnl(sales = [], expenses = [], products = [], opts = {}) {
         categorias,
         gastos: { totalUsd: Number(gastosUsd.toFixed(2)), porCategoria: gastosCategorias },
         abonos: { count: abonoCount, montoUsd: Number(abonoUsd.toFixed(2)) },
+        delivery: { count: deliveryCount, montoUsd: Number(deliveryUsd.toFixed(2)) },
         dias
     };
 }
@@ -475,7 +499,7 @@ function getUpcomingProjection(weekdayPattern = [], daysAhead = 7, fromDate = ne
  * the "reseñas" shown in the PDF report and sent by the WhatsApp monitor.
  * Every sentence is derived from real computed values, not canned copy
  * picked by a lookup table (unlike the old getConsultantInsights in
- * js/ui.js, which chose from fixed paragraphs based on peak hour).
+ * js/ui/, which chose from fixed paragraphs based on peak hour).
  * @param {Object} params
  * @param {Array} params.weekdayPattern From getWeekdayPattern(sales)
  * @param {Array} params.flavorRanking The FULL ranking (call
@@ -523,6 +547,261 @@ function buildPerformanceInsights({ weekdayPattern = [], flavorRanking = [], tre
     return insights;
 }
 
+/**
+ * Rentabilidad de un período, en bolívares (como se cobra en la tienda).
+ *
+ * Diferencias con aggregatePnl:
+ *  - Cada venta se pasa a Bs con SU propia tasa (bcv_rate de la venta), así el
+ *    pastel cobrado a Bs 2.200 da exactamente 2.200 aunque la tasa cambie.
+ *  - El costo se mira venta por venta: si la venta guardó cost_at_sale se usa
+ *    ese; si no (ventas de antes de cargar el costo de una bebida), se usa el
+ *    costo actual del producto y se marca como "estimado". Si el producto no
+ *    tiene costo, la venta cuenta como "sin costo" (su ganancia no es real).
+ *  - Delivery (del motorizado) y abonos de fiado quedan fuera.
+ * No toca products.price: solo lee.
+ * Puro: la tasa actual entra por opts.bcvRate (solo para ventas sin tasa).
+ */
+function aggregateRentabilidad(sales = [], products = [], opts = {}) {
+    // soloConCosto: las ventas de productos sin costo cargado (bebidas, etc.) no
+    // entran en ventas ni ganancia; se cuentan aparte en `excluidas` hasta que
+    // el admin cargue su costo.
+    const { start, end, periodLabel = '', bcvRate = 1, expenses = [], soloConCosto = false } = opts;
+    const rate = bcvRate > 0 ? bcvRate : 1;
+    const productById = {};
+    (products || []).forEach(p => { if (p && p.id != null) productById[p.id] = p; });
+    const r2 = v => Number((v || 0).toFixed(2));
+
+    const cats = {};
+    const dias = {};
+    let delivery = { count: 0, bs: 0 };
+    let abonos = { count: 0, bs: 0 };
+    // Productos extra sin el costo puesto: no se sabe cuánto se ganó, así que
+    // van aparte (fuera de ventas y ganancia) en vez de inflar la ganancia.
+    let extrasSinCosto = { count: 0, bs: 0 };
+    let estimadas = 0;
+    const excl = { unidades: 0, ventasBs: 0, _prod: {} };
+
+    (sales || []).forEach(s => {
+        if (!s) return;
+        const pid = s.productId || s.product_id;
+        const saleRate = parseFloat(s.bcv_rate) > 0 ? parseFloat(s.bcv_rate) : rate;
+        const usd = parseFloat(s.price) || 0;
+        const bs = usd * saleRate;
+        if (pid === 'abono') { abonos.count += 1; abonos.bs += bs; return; }
+        if (pid === 'delivery') { delivery.count += 1; delivery.bs += bs; return; }
+
+        const prod = pid ? productById[pid] : null;
+        const real = parseFloat(s.cost_at_sale) || 0;
+        const isExtra = pid === 'extra';
+        if (isExtra && !(real > 0)) { extrasSinCosto.count += 1; extrasSinCosto.bs += bs; return; }
+        // Costo actual: si está en dólares se pasa a Bs con la tasa de ESA
+        // venta, así un día viejo no cambia cuando sube la tasa de hoy.
+        const actual = productCostBs(prod, saleRate);
+        let costoBs = 0;
+        let estado = 'real';
+        if (real > 0) costoBs = real;
+        else if (actual > 0) { costoBs = actual; estado = 'estimado'; estimadas += 1; }
+        else estado = 'sin_costo';
+
+        if (soloConCosto && estado === 'sin_costo') {
+            const xname = (prod && prod.name) || (s.name || '').replace(PRODUCT_NAME_CLEAN_RE, '') || pid || '—';
+            excl.unidades += 1;
+            excl.ventasBs += bs;
+            const xp = excl._prod[pid || xname] || (excl._prod[pid || xname] = { id: pid || null, name: xname, unidades: 0, ventasBs: 0 });
+            xp.unidades += 1; xp.ventasBs += bs;
+            return;
+        }
+
+        const key = resolvePnlCategory(s, productById);
+        const c = cats[key] || (cats[key] = {
+            key, label: PNL_CATEGORY_META[key].label, unidades: 0, ventasBs: 0, ventasUsd: 0,
+            costoBs: 0, costoUsd: 0, sinCosto: { unidades: 0, ventasBs: 0 }, _prod: {}
+        });
+        const pname = (prod && prod.name) || (s.name || '').replace(PRODUCT_NAME_CLEAN_RE, '') || pid || '—';
+        // Cada producto extra se agrupa por su nombre (todos tienen id 'extra').
+        const pk = isExtra ? `extra:${pname}` : (pid || pname);
+        const p = c._prod[pk] || (c._prod[pk] = {
+            id: isExtra ? null : (pid || null), name: pname, unidades: 0, ventasBs: 0, costoBs: 0, sinCosto: 0,
+            costoActualBs: actual
+        });
+        [c, p].forEach(o => { o.unidades += 1; o.ventasBs += bs; o.costoBs += costoBs; });
+        c.ventasUsd += usd;
+        c.costoUsd += costoBs / saleRate;
+        if (estado === 'sin_costo') { c.sinCosto.unidades += 1; c.sinCosto.ventasBs += bs; p.sinCosto += 1; }
+
+        const dk = dateKey(parseTimestamp(s.timestamp));
+        const d = dias[dk] || (dias[dk] = { fecha: dk, ventasBs: 0, costoBs: 0 });
+        d.ventasBs += bs; d.costoBs += costoBs;
+    });
+
+    const categorias = Object.values(cats).map(c => ({
+        key: c.key,
+        label: c.label,
+        unidades: c.unidades,
+        ventasBs: r2(c.ventasBs),
+        ventasUsd: r2(c.ventasUsd),
+        costoBs: r2(c.costoBs),
+        costoUsd: r2(c.costoUsd),
+        gananciaBs: r2(c.ventasBs - c.costoBs),
+        gananciaUsd: r2(c.ventasUsd - c.costoUsd),
+        margenPct: c.ventasBs > 0 ? r2((c.ventasBs - c.costoBs) / c.ventasBs * 100) : 0,
+        sinCosto: { unidades: c.sinCosto.unidades, ventasBs: r2(c.sinCosto.ventasBs) },
+        productos: Object.values(c._prod).map(p => ({
+            id: p.id, name: p.name, unidades: p.unidades,
+            ventasBs: r2(p.ventasBs), costoBs: r2(p.costoBs), gananciaBs: r2(p.ventasBs - p.costoBs),
+            sinCosto: p.sinCosto, costoActualBs: p.costoActualBs
+        })).sort((a, b) => b.unidades - a.unidades)
+    })).sort((a, b) => PNL_CATEGORY_META[a.key].order - PNL_CATEGORY_META[b.key].order);
+
+    const sum = (k) => categorias.reduce((t, c) => t + c[k], 0);
+    const ventasBs = r2(sum('ventasBs'));
+    const costoBs = r2(sum('costoBs'));
+    const ventasUsd = r2(sum('ventasUsd'));
+    const costoUsd = r2(sum('costoUsd'));
+    const gastosUsd = (expenses || []).reduce((t, e) => t + expenseUsd(e, rate), 0);
+    const gastosBs = r2(gastosUsd * rate);
+    const gananciaBs = r2(ventasBs - costoBs);
+    const baseNetaBs = r2(gananciaBs - gastosBs);
+
+    return {
+        period: { start, end, label: periodLabel },
+        totals: {
+            ventasBs, ventasUsd, costoBs, costoUsd,
+            gananciaBs, gananciaUsd: r2(ventasUsd - costoUsd),
+            margenPct: ventasBs > 0 ? r2(gananciaBs / ventasBs * 100) : 0,
+            gastosBs, gastosUsd: r2(gastosUsd),
+            baseNetaBs, baseNetaUsd: r2(baseNetaBs / rate),
+            unidades: categorias.reduce((t, c) => t + c.unidades, 0)
+        },
+        categorias,
+        estimadas,
+        sinCosto: {
+            unidades: categorias.reduce((t, c) => t + c.sinCosto.unidades, 0),
+            ventasBs: r2(categorias.reduce((t, c) => t + c.sinCosto.ventasBs, 0))
+        },
+        excluidas: {
+            unidades: excl.unidades,
+            ventasBs: r2(excl.ventasBs),
+            productos: Object.values(excl._prod).map(p => ({ ...p, ventasBs: r2(p.ventasBs) })).sort((a, b) => b.unidades - a.unidades)
+        },
+        delivery: { count: delivery.count, bs: r2(delivery.bs) },
+        abonos: { count: abonos.count, bs: r2(abonos.bs) },
+        extrasSinCosto: { count: extrasSinCosto.count, bs: r2(extrasSinCosto.bs) },
+        dias: Object.values(dias).map(d => ({ fecha: d.fecha, ventasBs: r2(d.ventasBs), costoBs: r2(d.costoBs), gananciaBs: r2(d.ventasBs - d.costoBs) }))
+            .sort((a, b) => a.fecha.localeCompare(b.fecha))
+    };
+}
+
+/** Reparto que usa Gustavo sobre la base neta (porcentajes editables en la pestaña). */
+const REPARTO_DEFAULT = [
+    { nombre: 'Ornella', pct: 6 },
+    { nombre: 'Kaira', pct: 6 },
+    { nombre: 'Gustavo', pct: 20 },
+    { nombre: 'Ginel', pct: 20 },
+    { nombre: 'Seniat', pct: 16 },
+    { nombre: 'Turco', pct: 20 }
+];
+
+/**
+ * Reparte una base en Bs según porcentajes. Lo que no se asigna queda en "queda".
+ * @returns {{filas:Array<{nombre,pct,bs}>, asignadoPct:number, quedaPct:number, quedaBs:number}}
+ */
+function computeReparto(baseBs = 0, shares = REPARTO_DEFAULT) {
+    const base = Number(baseBs) || 0;
+    const filas = (shares || []).map(s => {
+        const pct = Math.max(0, Number(s.pct) || 0);
+        return { nombre: String(s.nombre || '').trim() || '—', pct, bs: Number((base * pct / 100).toFixed(2)) };
+    });
+    const asignadoPct = Number(filas.reduce((t, f) => t + f.pct, 0).toFixed(2));
+    const quedaPct = Number((100 - asignadoPct).toFixed(2));
+    const quedaBs = Number((base - filas.reduce((t, f) => t + f.bs, 0)).toFixed(2));
+    return { filas, asignadoPct, quedaPct, quedaBs };
+}
+
+/**
+ * Separa la base neta del período en dos repartos: lo que dejan los pastelitos
+ * (categoría "pasteles") y lo que deja todo lo demás (bebidas, dulces, cajas,
+ * extras...). Los gastos del local se restan del bloque de los pastelitos, que
+ * es el negocio principal; así "lo demás" es la ganancia limpia de esos
+ * productos. Sin gastos fijos, pasteles.baseBs + otros.baseBs = totals.baseNetaBs.
+ * Puro: solo lee el resultado de aggregateRentabilidad.
+ */
+function splitRepartoBases(r, fijosBs = 0) {
+    const r2 = v => Number((v || 0).toFixed(2));
+    const cats = (r && r.categorias) || [];
+    const gananciaPast = cats.filter(c => c.key === 'pasteles').reduce((t, c) => t + (c.gananciaBs || 0), 0);
+    const gananciaOtros = cats.filter(c => c.key !== 'pasteles').reduce((t, c) => t + (c.gananciaBs || 0), 0);
+    const gastosBs = (r && r.totals && r.totals.gastosBs) || 0;
+    // Gastos fijos del período (alquiler, internet...): también salen del
+    // reparto de los pastelitos (lo decidió Gustavo el 2026-11-22).
+    const fijos = r2(Math.max(0, Number(fijosBs) || 0));
+    return {
+        pasteles: { gananciaBs: r2(gananciaPast), gastosBs: r2(gastosBs), fijosBs: fijos, baseBs: r2(gananciaPast - gastosBs - fijos) },
+        otros: { gananciaBs: r2(gananciaOtros), gastosBs: 0, fijosBs: 0, baseBs: r2(gananciaOtros) }
+    };
+}
+
+/**
+ * Gastos fijos (alquiler, relleno sanitario, internet...): se restan COMPLETOS,
+ * sin importar si se mira un día, una semana o el mes (lo pidió Gustavo el
+ * 2026-11-22: "300 de local" = se restan los 300 enteros). Los que están en
+ * dólares pasan a Bs con la tasa de hoy (`rate`). Puro: no toca la base.
+ * @param {Array<{nombre,monto,moneda}>} items moneda 'usd' | 'bs'
+ * @param {number} rate tasa Bs por dólar
+ * @returns {{totalBs:number, totalUsd:number, items:Array<{id,nombre,monto,moneda,montoBs}>}}
+ */
+function fixedExpensesTotal(items = [], rate = 1) {
+    const r2 = v => Number((v || 0).toFixed(2));
+    const tasa = Number(rate) > 0 ? Number(rate) : 1;
+    const out = (items || []).filter(x => x && (Number(x.monto) || 0) > 0).map(x => {
+        const monto = Number(x.monto) || 0;
+        const moneda = x.moneda === 'usd' ? 'usd' : 'bs';
+        const montoBs = moneda === 'usd' ? monto * tasa : monto;
+        return { id: x.id, nombre: String(x.nombre || '').trim() || 'Gasto', monto: r2(monto), moneda, montoBs: r2(montoBs) };
+    });
+    const totalBs = r2(out.reduce((t, x) => t + x.montoBs, 0));
+    return { totalBs, totalUsd: r2(totalBs / tasa), items: out };
+}
+
+/**
+ * "Cuentas claras" de los socios: ganancia de todo el período (pastelitos +
+ * lo demás), menos gastos del local, menos cada gasto fijo, = lo que queda
+ * para repartir, y cuánto le toca a cada persona sumando los dos repartos.
+ * Todo en Bs y en $ (con la tasa de hoy, `rate`). Puro.
+ * @param {Array<{field,gananciaBs,gastosBs,baseBs}>} blocks de rentRepartoBlocks
+ * @param {Array<{nombre,pct,pctOtros}>} shares
+ * @param {{totalBs:number, items:Array}} fijos de fixedExpensesTotal
+ * @param {number} rate
+ */
+function buildSociosResumen(blocks = [], shares = [], fijos = {}, rate = 1) {
+    const r2 = v => Number((v || 0).toFixed(2));
+    const tasa = Number(rate) > 0 ? Number(rate) : 1;
+    const usd = bs => r2(bs / tasa);
+    const gananciaBs = r2((blocks || []).reduce((t, b) => t + (Number(b.gananciaBs) || 0), 0));
+    const gastosLocalBs = r2((blocks || []).reduce((t, b) => t + (Number(b.gastosBs) || 0), 0));
+    const fijosBs = r2((fijos && fijos.totalBs) || 0);
+    const quedaBs = r2(gananciaBs - gastosLocalBs - fijosBs);
+    const personas = (shares || []).map(s => ({ nombre: String(s.nombre || '').trim() || '—', bs: 0 }));
+    for (const b of blocks || []) {
+        const rep = computeReparto(b.baseBs, (shares || []).map(s => ({ nombre: s.nombre, pct: s[b.field] })));
+        rep.filas.forEach((f, i) => { if (personas[i]) personas[i].bs += f.bs; });
+    }
+    personas.forEach(p => { p.bs = r2(p.bs); p.usd = usd(p.bs); });
+    const sinAsignarBs = r2(quedaBs - personas.reduce((t, p) => t + p.bs, 0));
+    return {
+        rate: tasa,
+        ganancia: { bs: gananciaBs, usd: usd(gananciaBs) },
+        gastosLocal: { bs: gastosLocalBs, usd: usd(gastosLocalBs) },
+        fijos: {
+            bs: fijosBs, usd: usd(fijosBs),
+            items: ((fijos && fijos.items) || []).map(x => ({ nombre: x.nombre, bs: r2(x.montoBs), usd: x.moneda === 'usd' ? r2(x.monto) : usd(x.montoBs) }))
+        },
+        queda: { bs: quedaBs, usd: usd(quedaBs) },
+        personas,
+        sinAsignar: { bs: sinAsignarBs, usd: usd(sinAsignarBs) }
+    };
+}
+
 const AnalyticsManager = {
     WEEKDAY_LABELS,
     parseTimestamp,
@@ -535,7 +814,14 @@ const AnalyticsManager = {
     getUpcomingProjection,
     buildPerformanceInsights,
     estimateProductionCost,
-    aggregatePnl
+    aggregatePnl,
+    aggregateRentabilidad,
+    computeReparto,
+    splitRepartoBases,
+    fixedExpensesTotal,
+    buildSociosResumen,
+    productCostBs,
+    REPARTO_DEFAULT
 };
 
 if (typeof module !== 'undefined' && module.exports) {
@@ -552,6 +838,13 @@ if (typeof module !== 'undefined' && module.exports) {
         buildPerformanceInsights,
         estimateProductionCost,
         aggregatePnl,
+        aggregateRentabilidad,
+        computeReparto,
+        splitRepartoBases,
+        fixedExpensesTotal,
+        buildSociosResumen,
+            productCostBs,
+        REPARTO_DEFAULT,
         AnalyticsManager
     };
 }
