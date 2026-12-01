@@ -9,12 +9,19 @@ const assetsToCopy = [
     'index.html',
     'pedido.html',
     'qr-mesa.html',
+    // Verificación y descarga pública de facturas (casalucenzo.com/factura).
+    'factura',
+    // Registro de clientes para la clave del wifi (casalucenzo.com/wifi).
+    'wifi',
     'sistema',
     'manifest.json',
     'sw.js',
     'css',
     'js',
-    'img'
+    'img',
+    // Digital Asset Links del APK Android (android/): sin esto Chrome abre la
+    // app con barra de URL en vez de a pantalla completa.
+    '.well-known'
 ];
 
 console.log('🧹 Cleaning www folder...');
@@ -43,8 +50,7 @@ const appVersion = require('../package.json').version;
 injectVersion(destDir, appVersion);
 console.log(`🏷️  Versión ${appVersion} inyectada en www/`);
 
-// Per-deployment branding (BRAND env var), same pattern as SUPABASE_URL/
-// POWERSYNC_URL: this codebase now serves more than one business off the
+// Per-deployment branding (BRAND env var), same pattern as SUPABASE_URL: this codebase now serves more than one business off the
 // same Vercel project family, and "Casa Lucenzo" was hardcoded into the
 // logo files and into several user-facing strings. img/brands/<BRAND>/
 // holds that tenant's logo.jpg/logo-192.png/logo-512.png plus a brand.json
@@ -94,6 +100,24 @@ if (brand) {
                 content = content.replace(/Casa Luc{1,2}enzo/g, meta.displayName);
                 fs.writeFileSync(p, content, 'utf8');
             }
+
+            // Optional: some tenants only run the POS internally and have no
+            // use for the public landing page (online menu/ordering) --
+            // redirect "/" straight to "/sistema/" instead of leaving it as
+            // dead weight. A client-side redirect (not a vercel.json rule)
+            // because vercel.json is shared across every tenant's deploy;
+            // this stays scoped to brand.json like everything else here.
+            if (meta.redirectHomeToSistema) {
+                const indexPath = path.join(destDir, 'index.html');
+                if (fs.existsSync(indexPath)) {
+                    let indexContent = fs.readFileSync(indexPath, 'utf8');
+                    const redirectScript = '<script>location.replace("/sistema/");</script>';
+                    indexContent = indexContent.replace('<head>', `<head>\n    ${redirectScript}`);
+                    fs.writeFileSync(indexPath, indexContent, 'utf8');
+                    console.log('↪️  index.html redirige a /sistema/');
+                }
+            }
+
             console.log(`🎨 Branding "${brand}" aplicado (${meta.displayName})`);
         } else {
             console.log(`🎨 Branding "${brand}" aplicado (solo imágenes, sin brand.json)`);
@@ -133,25 +157,6 @@ if (fs.existsSync(supabaseBuildFile)) {
         console.log('🔒 Environment variables injected into www/js/supabase.js');
     } else {
         console.warn('⚠️ SUPABASE_URL/SUPABASE_ANON_KEY not set — leaving placeholders unreplaced (app will run in local-only mode).');
-    }
-}
-
-// js/powersync/connector.js carries the same __POWERSYNC_URL__ placeholder
-// pattern as supabase.js, but this injection was never wired up -- the
-// placeholder was shipping to every deploy unreplaced, so PowerSync never
-// connected in production (the app degrades to the Supabase-direct fallback
-// paths in js/supabase.js, which is why nothing visibly broke).
-const powersyncBuildFile = path.join(destDir, 'js', 'powersync', 'connector.js');
-if (fs.existsSync(powersyncBuildFile)) {
-    const envPowerSyncUrl = process.env.POWERSYNC_URL;
-
-    if (envPowerSyncUrl) {
-        let content = fs.readFileSync(powersyncBuildFile, 'utf8');
-        content = content.replace('__POWERSYNC_URL__', envPowerSyncUrl);
-        fs.writeFileSync(powersyncBuildFile, content, 'utf8');
-        console.log('🔒 POWERSYNC_URL injected into www/js/powersync/connector.js');
-    } else {
-        console.warn('⚠️ POWERSYNC_URL not set — leaving placeholder unreplaced (PowerSync will not connect unless prefs.powerSyncUrl is set locally).');
     }
 }
 

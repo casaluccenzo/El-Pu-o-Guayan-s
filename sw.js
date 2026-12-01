@@ -1,15 +1,16 @@
 // Service Worker for offline operations -- scoped to /sistema/ (the internal
-// POS tool), registered from js/app.js. The public landing page at / is a
+// POS tool), registered from js/app/init.js. The public landing page at / is a
 // plain static page and isn't part of this PWA/offline experience.
 // Must match the ?v= query string used by sistema/index.html. The cache is keyed
-// by the full request URL, so precaching '/js/app.js' while the page asks for
-// '/js/app.js?v=NNN' (mismatched) would store two unrelated entries and never serve the
+// by the full request URL, so precaching '/js/app/estado.js' while the page asks for
+// '/js/app/estado.js?v=NNN' (mismatched) would store two unrelated entries and never serve the
 // precached one. Bump both together on every release.
 const APP_VERSION = '__APP_VERSION__';
 const CACHE_NAME = `casa-lucenzo-v${APP_VERSION}`;
 
 // Every script sistema/index.html loads, in the same order, with the same ?v=.
 const SCRIPTS = [
+  'intl-cache.js',
   'ui/shared.js',
   'storage.js',
   'supabase.js',
@@ -24,36 +25,45 @@ const SCRIPTS = [
   'audio.js',
   'share.js',
   'agent.js',
-  'ui.js',
-  'app.js',
+  'combos.js',
+  'invoice.js',
+  'delivery-note.js',
+  'clientes-frecuentes.js',
+  'supervisor.js',
+  'ui/navegacion.js',
+  'ui/caja.js',
+  'ui/cocina.js',
+  'ui/finanzas.js',
+  'ui/fiados-pedidos.js',
+  'ui/cierre.js',
+  'ui/ajustes.js',
+  'ui/resumen.js',
+  'ui/carrito.js',
+  'ui/mesas-clientes.js',
+  'ui/historial.js',
+  'ui/cobro-facturas.js',
+  'ui/notas-entrega.js',
+  'ui/sistema.js',
+  'ui/estadisticas.js',
+  'ui/reportes-pdf.js',
+  'ui/costos-usuarios.js',
+  'ui/ui-manager.js',
+  'wifi.js',
+  'app/estado.js',
+  'app/carrito.js',
+  'app/ventas.js',
+  'app/inventario.js',
+  'app/finanzas.js',
+  'app/fiados-pedidos.js',
+  'app/cierre.js',
+  'app/productos.js',
+  'app/datos.js',
+  'app/sesion.js',
+  'app/bcv.js',
+  'app/init.js',
+  'app/admin.js',
   'desktop.js'
 ].map(file => `/js/${file}?v=${APP_VERSION}`);
-
-// Plan B: PowerSync's SQLite worker + WASM, vendored locally (js/powersync/
-// vendor/, via `npx @powersync/web copy-assets`) because it can't be loaded
-// cross-origin (see js/powersync/client.js). Fetched without a ?v= -- the
-// worker's own internal imports reference these by their real relative
-// paths, no query string involved. schema.js is imported by client.js the
-// same way (no ?v= either). connector.js/client.js get one like every other
-// same-origin script above.
-const POWERSYNC_VENDORED = [
-  '@powersync/AccessHandlePoolVFS-BPUHfZME.js',
-  '@powersync/FacadeVFS-d1ZDvud7.js',
-  '@powersync/IDBBatchAtomicVFS-DbkDb777.js',
-  '@powersync/MemoryVFS-DVJL5F8j.js',
-  '@powersync/OPFSCoopSyncVFS-BgTiWPfa.js',
-  '@powersync/OPFSWriteAheadVFS-BW9pqSNn.js',
-  '@powersync/assets/mc-wa-sqlite-BHScYYZw.wasm',
-  '@powersync/assets/mc-wa-sqlite-async-DdlQmAUV.wasm',
-  '@powersync/assets/wa-sqlite-CIxTmRHQ.wasm',
-  '@powersync/assets/wa-sqlite-async-zc68fxQq.wasm',
-  '@powersync/mc-wa-sqlite-PubB6u8c.js',
-  '@powersync/mc-wa-sqlite-async-DJG_ANKO.js',
-  '@powersync/wa-sqlite-D1_4mGs8.js',
-  '@powersync/wa-sqlite-async-BxkwNY-2.js',
-  '@powersync/websockets-Q8W_lerF.js',
-  '@powersync/worker.js'
-].map(file => `/js/powersync/vendor/${file}`);
 
 const ASSETS_TO_CACHE = [
   '/sistema/',
@@ -65,12 +75,9 @@ const ASSETS_TO_CACHE = [
   '/css/layout.css',
   '/css/components.css',
   ...SCRIPTS,
-  `/js/powersync/connector.js?v=${APP_VERSION}`,
-  `/js/powersync/client.js?v=${APP_VERSION}`,
-  '/js/powersync/schema.js',
-  ...POWERSYNC_VENDORED,
   '/img/logo-192.png',
-  '/img/logo-512.png'
+  '/img/logo-512.png',
+  '/img/logo-factura.png'
 ];
 
 // Install Event - cache assets

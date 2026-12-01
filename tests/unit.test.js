@@ -39,7 +39,8 @@ if (typeof global.navigator === 'undefined') {
 
 const assert = require('assert');
 const crypto = require('crypto');
-const { calculateTotals, validateStockAdjustment, checkRolePermission, handleUserLogin, applyStockLoad, applyStockCount, resolveVitrinaCapacity, bcvRateChangedEnough } = require('../js/app');
+const { calculateTotals, validateStockAdjustment, checkRolePermission, handleUserLogin, applyStockLoad, applyStockCount, resolveVitrinaCapacity, bcvRateChangedEnough, saleUsdPrice, cartKeyOf } = require('../js/app');
+const Combos = require('../js/combos');
 const waWebhookHandler = require('../api/whatsapp-webhook');
 const tgWebhookHandler = require('../api/telegram-webhook');
 const {
@@ -52,7 +53,13 @@ const {
     getUpcomingProjection,
     buildPerformanceInsights,
     estimateProductionCost: getEstimate,
-    aggregatePnl
+    aggregatePnl,
+    aggregateRentabilidad,
+    computeReparto,
+    splitRepartoBases,
+    fixedExpensesTotal,
+    buildSociosResumen,
+    productCostBs
 } = require('../js/analytics');
 
 // Setup mock environment variables for unit testing
@@ -228,6 +235,77 @@ function runCoreUnitTests() {
     assert.strictEqual(bcvRateChangedEnough(732.48, 0), false, "REAL bcvRateChangedEnough: a failed fetch (0) never counts as a change");
     assert.strictEqual(bcvRateChangedEnough(0, 795.10), true, "REAL bcvRateChangedEnough: first real rate over an unset baseline is a change");
     console.log("✅ TEST PASSED: REAL bcvRateChangedEnough: only a real rate move triggers sync + re-render");
+
+    // 5. Fixed bolívar price -- a product with price_bs charges exactly that in
+    // Bs at any rate, and products.price (dollars) is never what moves.
+    const pastel = { id: 'pollo', price: 2.5, price_bs: 2200 };
+    const usdToday = saleUsdPrice(pastel, 884.7496);
+    assert.strictEqual((usdToday * 884.7496).toFixed(2), '2200.00', "REAL saleUsdPrice: Bs 2.200 fijo cobra Bs 2.200 a la tasa de hoy");
+    assert.strictEqual((saleUsdPrice(pastel, 1000) * 1000).toFixed(2), '2200.00', "REAL saleUsdPrice: sigue en Bs 2.200 si sube la tasa");
+    assert.strictEqual((10 * saleUsdPrice(pastel, 931.17) * 931.17).toFixed(2), '22000.00', "REAL saleUsdPrice: 10 pasteles suman Bs 22.000 exactos");
+    assert.strictEqual(pastel.price, 2.5, "REAL saleUsdPrice: nunca toca products.price");
+    assert.strictEqual(saleUsdPrice({ price: 1.2, price_bs: null }, 884.7496), 1.2, "REAL saleUsdPrice: sin precio fijo cobra el precio en dólares");
+    assert.strictEqual(saleUsdPrice(pastel, 0), 2.5, "REAL saleUsdPrice: sin tasa válida cae al precio en dólares");
+    console.log("✅ TEST PASSED: REAL saleUsdPrice: precio fijo en Bs sin tocar el precio en dólares");
+
+    // 6. Promo martes/miércoles y combos (js/combos.js), en hora de Caracas.
+    const pollo = { id: 'pollo', category: 'pastelitos', price: 2.5, price_bs: 2200 };
+    const lunes = new Date('2026-10-26T15:00:00Z');      // lunes 11:00 en Caracas
+    const martes = new Date('2026-10-27T15:00:00Z');     // martes 11:00
+    const miercolesNoche = new Date('2026-10-29T03:30:00Z'); // miércoles 23:30 en Caracas (jueves en UTC)
+    assert.strictEqual(Combos.fixedBsPrice(pollo, lunes), 2200, "REAL Combos: lunes el pastel va a Bs 2.200");
+    assert.strictEqual(Combos.fixedBsPrice(pollo, martes), 2200, "REAL Combos: martes el pastel SUELTO sigue a Bs 2.200");
+    assert.strictEqual(Combos.comboPastelBsPrice(pollo, lunes), 2200, "REAL Combos: lunes el pastel del combo va a Bs 2.200");
+    assert.strictEqual(Combos.comboPastelBsPrice(pollo, martes), 2000, "REAL Combos: martes el pastel del combo va a Bs 2.000");
+    assert.strictEqual(Combos.comboPastelBsPrice(pollo, miercolesNoche), 2000, "REAL Combos: el día se cuenta en hora de Caracas");
+    assert.strictEqual(Combos.fixedBsPrice({ category: 'pastelitos', price: 2.5 }, martes), 0, "REAL Combos: sin precio fijo no hay promo");
+    assert.strictEqual(Combos.fixedBsPrice({ category: 'bebidas', price_bs: 900 }, martes), 900, "REAL Combos: la promo es solo del pastel");
+    assert.strictEqual((saleUsdPrice(pollo, 884.7496, martes) * 884.7496).toFixed(2), '2200.00', "REAL saleUsdPrice: martes el suelto cobra Bs 2.200 exactos");
+    const byId = id => Combos.COMBOS.find(c => c.id === id);
+    assert.strictEqual(Combos.comboBsToday(byId('clasico'), pollo, lunes), 3000, "REAL Combos: Clásico Bs 3.000");
+    assert.strictEqual(Combos.comboBsToday(byId('mananero'), pollo, lunes), 2700, "REAL Combos: Mañanero Bs 2.700");
+    assert.strictEqual(Combos.comboBsToday(byId('pana'), pollo, lunes), 5000, "REAL Combos: Pana Bs 5.000");
+    Combos.COMBOS.forEach(c => assert.strictEqual(c.drinkBs + (c.pastelBs || 2200) * c.pasteles, c.priceBs, `REAL Combos: ${c.name} suma su precio`));
+    const mini = { id: 'pastelito_mini', category: 'minis', price: 1, price_bs: null };
+    assert.strictEqual(Combos.comboBsToday(byId('mini'), mini, lunes), 5400, "REAL Combos: Combo Mini Bs 5.400");
+    assert.strictEqual(Combos.comboBsToday(byId('mini'), mini, martes), 5400, "REAL Combos: Combo Mini sin promo martes/miércoles");
+    assert.strictEqual(Combos.comboPastelBsPrice(pollo, martes, byId('mini')), 750, "REAL Combos: el mini va a su precio fijo de combo");
+    assert.strictEqual(Combos.comboCategory(byId('mini')), 'minis', "REAL Combos: el Combo Mini sale de los minis");
+    assert.strictEqual(Combos.comboCategory(byId('pana')), 'pastelitos', "REAL Combos: los demás salen de los pastelitos");
+    const minis = [{ id: 'pastelito_mini', category: 'minis' }, { id: 'toston_ajo', category: 'minis' }, { id: 'pollo', category: 'pastelitos' }];
+    assert.deepStrictEqual(Combos.comboProducts(byId('mini'), minis).map(p => p.id), ['pastelito_mini'], "REAL Combos: el Combo Mini va directo con el Pastelito Mini (sin tostones ni elegir)");
+    assert.deepStrictEqual(Combos.comboProducts(byId('pana'), minis).map(p => p.id), ['pollo'], "REAL Combos: los demás combos eligen entre los pastelitos");
+    assert.strictEqual(Combos.findDrink(byId('mini'), [{ name: 'Coca-Cola desechable 355ml' }]).name, 'Coca-Cola desechable 355ml', "REAL Combos: encuentra la Coca desechable");
+    assert.strictEqual(Combos.comboBsToday(byId('clasico'), pollo, martes), 2800, "REAL Combos: en promo el combo también baja");
+    assert.strictEqual(Combos.findDrink(byId('mananero'), [{ name: 'Café negro' }]).name, 'Café negro', "REAL Combos: encuentra la bebida");
+    assert.strictEqual(Combos.findDrink(byId('clasico'), [{ name: 'MALTA RETORNABLE ' }]).name, 'MALTA RETORNABLE ', "REAL Combos: el nombre no distingue mayúsculas");
+    assert.strictEqual(cartKeyOf({ productId: 'pollo' }), 'pollo', "REAL cartKeyOf: línea suelta");
+    assert.strictEqual(cartKeyOf({ productId: 'pollo', combo: 'clasico' }), 'pollo|clasico', "REAL cartKeyOf: línea de combo aparte");
+    console.log("✅ TEST PASSED: REAL Combos: promo martes/miércoles y combos en Bs fijos");
+}
+
+{
+    // 7. Consumo del personal: pastel al costo exacto, sin IVA, separado de las ventas.
+    assert.strictEqual(Combos.staffBsPrice({ category: 'pastelitos', cost: 1000, price_bs: 2200 }), 1000, "REAL Personal: costo Bs 1.000, sin IVA");
+    assert.strictEqual(Combos.staffBsPrice({ category: 'pastelitos', cost: 0 }), 0, "REAL Personal: sin costo no se ofrece");
+    assert.strictEqual(Combos.staffBsPrice({ category: 'bebidas', cost: 500 }), 0, "REAL Personal: solo pastelitos");
+    assert.strictEqual(Combos.isHiddenFromSale({ id: 'samba_fresa', category: 'dulces' }), true, "REAL Ocultos: los dulces ya no se venden");
+    assert.strictEqual(Combos.isHiddenFromSale({ id: 'caja_chica', category: 'dulces' }), false, "REAL Ocultos: las cajas se siguen cobrando en la caja");
+    assert.strictEqual(Combos.isHiddenFromSale({ id: 'porcion_tres_leches', category: 'dulces' }), false, "REAL Ocultos: la Porción de Tres Leches se vende en la caja");
+    assert.strictEqual(Combos.fixedBsPrice({ id: 'porcion_tres_leches', category: 'dulces', price: 4.49, price_bs: 4100 }), 4100, "REAL Tres Leches: precio fijo Bs 4.100");
+    assert.strictEqual(Combos.comboPastelBsPrice({ id: 'porcion_tres_leches', category: 'dulces', price_bs: 4100 }, new Date('2026-11-17T15:00:00Z')), 4100, "REAL Tres Leches: la promo del martes no la toca");
+    assert.strictEqual(Combos.isHiddenFromSale({ id: 'porcion_de_torta', category: 'dulces' }), false, "REAL Ocultos: la Porción de Torta se vende en la caja");
+    assert.strictEqual(Combos.fixedBsPrice({ id: 'porcion_de_torta', category: 'dulces', price: 1.09, price_bs: 1000 }), 1000, "REAL Torta: precio fijo Bs 1.000");
+    assert.strictEqual(Combos.isHiddenFromSale({ id: 'malta', category: 'bebidas' }), false, "REAL Ocultos: bebidas siguen a la venta");
+    assert.strictEqual(Combos.isHiddenCategory('dulces'), true, "REAL Ocultos: el menú web oculta toda la categoría");
+    assert.strictEqual(Combos.isHiddenFromSale({ id: 'empanada_pollo', category: 'empanadas' }), true, "REAL Ocultos: las empanadas ya no se venden");
+    assert.strictEqual(Combos.isHiddenCategory('empanadas'), true, "REAL Ocultos: el menú web oculta las empanadas");
+    assert.deepStrictEqual(Combos.visibleCombos(), [], "REAL Ocultos: ningún combo se ofrece (caja ni menú web)");
+    assert.ok(Combos.COMBOS.length >= 4, "REAL Ocultos: los combos siguen definidos, solo ocultos");
+    assert.ok(Combos.isStaffSale({ name: 'Pollo · Consumo personal [María] (Pagado - Pago Móvil)' }), "REAL Personal: reconoce la venta del personal");
+    assert.ok(!Combos.isStaffSale({ name: 'Pollo · Combo Clásico [Cliente]' }), "REAL Personal: un combo no es consumo del personal");
+    assert.strictEqual(cartKeyOf({ productId: 'pollo', combo: 'personal' }), 'pollo|personal', "REAL cartKeyOf: línea del personal aparte");
+    console.log("✅ TEST PASSED: REAL Personal: pastel al costo, sin IVA, para el personal");
 }
 
 // Analytics Tests: weekday pattern, flavor ranking, and daily prep recommendation
@@ -425,6 +503,127 @@ function runAnalyticsUnitTests() {
     const beb = pnl.categorias.find(c => c.key === 'bebidas');
     assert.strictEqual(beb.costoTercerosUsd, 0, "aggregatePnl: bebidas has no tercero cost");
     console.log("✅ TEST PASSED: aggregatePnl per-category breakdown");
+
+    // --- aggregateRentabilidad (pestaña Rentabilidad) ---
+    const rentProducts = [
+        { id: 'mechada', name: 'Carne Mechada', category: 'pastelitos', cost: 1000 },
+        { id: 'malta', name: 'Malta Retornable', category: 'bebidas', cost: 500 },
+        { id: 'agua', name: 'Agua', category: 'bebidas', cost: 0 }
+    ];
+    const rentSales = [
+        // pastel cobrado Bs 2.200 a tasa 880 -> $2,50; costo real guardado 1000
+        { productId: 'mechada', name: 'Carne Mechada [Ana]', price: 2.5, cost_at_sale: 1000, bcv_rate: 880, timestamp: day.toISOString() },
+        { productId: 'mechada', name: 'Carne Mechada [Ana]', price: 2.5, cost_at_sale: 1000, bcv_rate: 880, timestamp: day.toISOString() },
+        // malta vendida antes de cargar el costo: usa el costo actual (500) y queda "estimada"
+        { productId: 'malta', name: 'Malta Retornable [Ana]', price: 1, cost_at_sale: 0, bcv_rate: 900, timestamp: day.toISOString() },
+        // agua sin costo -> cuenta como "sin costo"
+        { productId: 'agua', name: 'Agua [Ana]', price: 1, cost_at_sale: null, bcv_rate: 900, timestamp: day.toISOString() },
+        // delivery y abono fuera
+        { productId: 'delivery', name: 'Delivery [Ana]', price: 2, bcv_rate: 900, timestamp: day.toISOString() },
+        { productId: 'abono', name: 'Abono', price: 5, bcv_rate: 900, timestamp: day.toISOString() }
+    ];
+    const rent = aggregateRentabilidad(rentSales, rentProducts, { bcvRate: 900 });
+    assert.strictEqual(rent.totals.ventasBs, 2200 + 2200 + 900 + 900, "rentabilidad: ventas en Bs con la tasa de cada venta");
+    assert.strictEqual(rent.totals.costoBs, 1000 + 1000 + 500, "rentabilidad: costo real + estimado");
+    assert.strictEqual(rent.totals.gananciaBs, 6200 - 2500, "rentabilidad: ganancia = ventas - costo");
+    assert.strictEqual(rent.estimadas, 1, "rentabilidad: 1 venta con costo estimado");
+    assert.strictEqual(rent.sinCosto.unidades, 1, "rentabilidad: 1 venta sin costo");
+    assert.strictEqual(rent.delivery.count, 1, "rentabilidad: delivery fuera");
+    assert.strictEqual(rent.abonos.count, 1, "rentabilidad: abono fuera");
+    const rentPast = rent.categorias.find(c => c.key === 'pasteles');
+    assert.strictEqual(rentPast.gananciaBs, 2400, "rentabilidad: pasteles 4400 - 2000");
+    const rentBeb = rent.categorias.find(c => c.key === 'bebidas');
+    assert.strictEqual(rentBeb.costoBs, 500, "rentabilidad: bebidas con costo cargado");
+    console.log("✅ TEST PASSED: aggregateRentabilidad en Bs, costo por venta, delivery fuera");
+
+    const rentSolo = aggregateRentabilidad(rentSales, rentProducts, { bcvRate: 900, soloConCosto: true });
+    assert.strictEqual(rentSolo.totals.ventasBs, 2200 + 2200 + 900, "rentabilidad soloConCosto: el agua sin costo no entra");
+    assert.strictEqual(rentSolo.excluidas.unidades, 1, "rentabilidad soloConCosto: 1 venta excluida");
+    assert.strictEqual(rentSolo.excluidas.ventasBs, 900, "rentabilidad soloConCosto: excluida Bs 900");
+    assert.strictEqual(rentSolo.sinCosto.unidades, 0, "rentabilidad soloConCosto: nada sin costo dentro del cálculo");
+    console.log("✅ TEST PASSED: aggregateRentabilidad soloConCosto deja fuera lo que no tiene costo");
+
+    // Producto extra (comprado afuera): con costo entra con su ganancia; sin costo va aparte.
+    const rentExtra = aggregateRentabilidad([
+        { productId: 'extra', name: 'Jugo de naranja [Ana]', price: 2, cost_at_sale: 1000, bcv_rate: 900, timestamp: day.toISOString() },
+        { productId: 'extra', name: 'Jugo de naranja [Ana]', price: 2, cost_at_sale: 1000, bcv_rate: 900, timestamp: day.toISOString() },
+        { productId: 'extra', name: 'Refresco [Luis]', price: 1, cost_at_sale: 0, bcv_rate: 900, timestamp: day.toISOString() }
+    ], rentProducts, { bcvRate: 900, soloConCosto: true });
+    const extraCat = rentExtra.categorias.find(c => c.key === 'extra');
+    assert.ok(extraCat, "rentabilidad: categoría Productos extra");
+    assert.strictEqual(extraCat.ventasBs, 3600, "rentabilidad extra: 2 jugos a Bs 1.800");
+    assert.strictEqual(extraCat.gananciaBs, 1600, "rentabilidad extra: ganancia 3600 - 2000");
+    assert.strictEqual(extraCat.productos[0].name, 'Jugo de naranja', "rentabilidad extra: agrupa por nombre");
+    assert.strictEqual(extraCat.productos[0].id, null, "rentabilidad extra: sin id de producto (no se carga costo en products)");
+    assert.deepStrictEqual(rentExtra.extrasSinCosto, { count: 1, bs: 900 }, "rentabilidad extra: sin costo va aparte");
+    assert.strictEqual(rentExtra.excluidas.unidades, 0, "rentabilidad extra: no cae en 'cargar costos'");
+    console.log("✅ TEST PASSED: aggregateRentabilidad con productos extra");
+
+    // Costo en dólares (cost_usd): cada venta lo pasa a Bs con SU tasa.
+    assert.strictEqual(productCostBs({ cost: 400, cost_usd: 0.5 }, 900), 450, "costo usd: 0,50 x 900");
+    assert.strictEqual(productCostBs({ cost: 400, cost_usd: null }, 900), 400, "costo bs fijo si no hay usd");
+    assert.strictEqual(productCostBs({ cost: 400, cost_usd: 0.5 }, 0), 400, "sin tasa usa el costo en Bs");
+    const rentUsdCost = aggregateRentabilidad([
+        // venta vieja sin cost_at_sale, tasa 800 -> estimado 0,5 x 800 = 400
+        { productId: 'coca', name: 'Coca [Ana]', price: 1, cost_at_sale: null, bcv_rate: 800, timestamp: day.toISOString() },
+        // venta nueva con cost_at_sale congelado (0,5 x 900) -> 450
+        { productId: 'coca', name: 'Coca [Ana]', price: 1, cost_at_sale: 450, bcv_rate: 900, timestamp: day.toISOString() }
+    ], [{ id: 'coca', name: 'Coca', category: 'bebidas', cost: 475, cost_usd: 0.5 }], { bcvRate: 950, soloConCosto: true });
+    assert.strictEqual(rentUsdCost.totals.costoBs, 850, "costo usd: cada venta con su tasa, no la de hoy");
+    console.log("✅ TEST PASSED: costo en dólares se convierte con la tasa de cada venta");
+
+    const rep = computeReparto(10000);
+    assert.strictEqual(rep.asignadoPct, 88, "reparto: 6+6+20+20+16+20 = 88%");
+    assert.strictEqual(rep.quedaPct, 12, "reparto: queda 12%");
+    assert.strictEqual(rep.quedaBs, 1200, "reparto: queda Bs 1.200 de 10.000");
+    assert.strictEqual(rep.filas.find(f => f.nombre === 'Seniat').bs, 1600, "reparto: Seniat 16%");
+    const rep2 = computeReparto(1000, [{ nombre: 'A', pct: 50 }, { nombre: 'B', pct: 25 }]);
+    assert.strictEqual(rep2.quedaBs, 250, "reparto: porcentajes editables");
+    console.log("✅ TEST PASSED: computeReparto con porcentajes por defecto y editables");
+
+    const split = splitRepartoBases({
+        categorias: [{ key: 'pasteles', gananciaBs: 30000 }, { key: 'bebidas', gananciaBs: 5000 }, { key: 'dulces', gananciaBs: 2000 }, { key: 'extra', gananciaBs: 500 }],
+        totals: { gastosBs: 4000, baseNetaBs: 33500 }
+    });
+    assert.strictEqual(split.pasteles.baseBs, 26000, "split: pastelitos 30.000 - gastos 4.000");
+    assert.strictEqual(split.otros.baseBs, 7500, "split: lo demás 5.000 + 2.000 + 500");
+    assert.strictEqual(split.pasteles.baseBs + split.otros.baseBs, 33500, "split: suma = base neta");
+    assert.strictEqual(splitRepartoBases(null).otros.baseBs, 0, "split: sin datos = 0");
+    console.log("✅ TEST PASSED: reparto separado pastelitos / lo demás");
+
+    // Gastos fijos: se restan completos, sin prorratear por días.
+    const fijosItems = [
+        { id: 'a', nombre: 'Alquiler del local', monto: 300, moneda: 'usd' },
+        { id: 'b', nombre: 'Internet', monto: 30000, moneda: 'bs' },
+        { id: 'c', nombre: 'Vacío', monto: 0, moneda: 'bs' }
+    ];
+    const fTot = fixedExpensesTotal(fijosItems, 100);
+    assert.strictEqual(fTot.items.length, 2, "fijos: monto 0 no cuenta");
+    assert.strictEqual(fTot.items[0].montoBs, 30000, "fijos: $300 x tasa 100");
+    assert.strictEqual(fTot.totalBs, 60000, "fijos: total completo $300 x 100 + Bs 30.000");
+    const splitF = splitRepartoBases({
+        categorias: [{ key: 'pasteles', gananciaBs: 30000 }, { key: 'bebidas', gananciaBs: 5000 }],
+        totals: { gastosBs: 4000 }
+    }, 2000);
+    assert.strictEqual(splitF.pasteles.fijosBs, 2000, "split: fijos van a pastelitos");
+    assert.strictEqual(splitF.pasteles.baseBs, 24000, "split: 30.000 - 4.000 - 2.000");
+    assert.strictEqual(splitF.otros.baseBs, 5000, "split: lo demás no carga fijos");
+    console.log("✅ TEST PASSED: gastos fijos completos restados del reparto de pastelitos");
+
+    // Cuentas claras: $1.500 de ganancia - $380 de fijos = $1.120 para los socios.
+    const resumenSocios = buildSociosResumen([
+        { field: 'pct', gananciaBs: 120000, gastosBs: 0, baseBs: 120000 - 38000 },
+        { field: 'pctOtros', gananciaBs: 30000, gastosBs: 0, baseBs: 30000 }
+    ], [{ nombre: 'Ornella', pct: 25, pctOtros: 25 }, { nombre: 'Kaira', pct: 25, pctOtros: 25 }, { nombre: 'Gustavo', pct: 50, pctOtros: 50 }],
+    { totalBs: 38000, items: [{ nombre: 'Local', monto: 300, moneda: 'usd', montoBs: 30000 }, { nombre: 'Relleno', monto: 8000, moneda: 'bs', montoBs: 8000 }] }, 100);
+    assert.strictEqual(resumenSocios.ganancia.usd, 1500, "resumen: ganancia $1.500");
+    assert.strictEqual(resumenSocios.fijos.usd, 380, "resumen: fijos $380");
+    assert.strictEqual(resumenSocios.queda.usd, 1120, "resumen: queda $1.120");
+    assert.strictEqual(resumenSocios.fijos.items[0].usd, 300, "resumen: local en $ tal cual");
+    assert.strictEqual(resumenSocios.personas.find(p => p.nombre === 'Gustavo').usd, 560, "resumen: Gustavo 50% = $560");
+    assert.strictEqual(resumenSocios.personas.find(p => p.nombre === 'Kaira').usd, 280, "resumen: Kaira 25% = $280");
+    assert.strictEqual(resumenSocios.sinAsignar.bs, 0, "resumen: todo asignado");
+    console.log("✅ TEST PASSED: cuentas claras de los socios ($1.500 - $380 = $1.120)");
 
     assert.strictEqual(pnl.abonos.count, 1, "aggregatePnl: 1 abono");
     assert.strictEqual(pnl.abonos.montoUsd, 5, "aggregatePnl: abono total 5, outside ventas");
@@ -749,6 +948,142 @@ const SUITES = [
     }
 
     if (failures.length === 0) {
+        // Factura carta (talonario): dibuja lo que manda la base, sin recalcular.
+        const InvoiceRenderer = require('../js/invoice');
+        const sampleInvoice = {
+            number: 46, control_number: '00-00000046', verify_code: 'AB12CD34',
+            issued_at: '2026-10-17T12:15:00Z', client_name: 'María <b>Fernández</b>', client_rif: 'V-12.345.678',
+            payment_method: 'Pago Móvil', bcv_rate: 880.12,
+            items: [{ desc: 'Pastelito de Carne', qty: 4, price: 2.5, total: 10 }],
+            total_usd: 10, base_usd: 8.62, iva_usd: 1.38, total_bs: 8801.2, base_bs: 7587.24, iva_bs: 1213.96, status: 'emitida'
+        };
+        const invoiceHtml = InvoiceRenderer.render(sampleInvoice, { origin: 'https://www.casalucenzo.com' });
+        assert.ok(invoiceHtml.includes('>00046<'), 'Invoice: number must be zero-padded to 5 digits');
+        assert.ok(invoiceHtml.includes('00000046'), 'Invoice: control number must be printed');
+        assert.ok(invoiceHtml.includes('8.801,20'), 'Invoice: Bs total in es-VE format');
+        assert.ok(invoiceHtml.includes('7.587,24') && invoiceHtml.includes('1.213,96'), 'Invoice: base imponible + IVA in Bs');
+        assert.ok(/>17<[\s\S]*>10<[\s\S]*>2026</.test(invoiceHtml) && invoiceHtml.includes('08:15'), 'Invoice: date/time in Venezuela time');
+        assert.ok(!invoiceHtml.includes('<b>Fernández</b>'), 'Invoice: client name must be HTML-escaped');
+        assert.strictEqual(InvoiceRenderer.verifyUrl(sampleInvoice, 'https://www.casalucenzo.com'),
+            'https://www.casalucenzo.com/factura/?n=46&c=AB12CD34', 'Invoice: verification link');
+        console.log("✅ TEST PASSED: Factura carta (talonario) renders invoice data");
+
+        // Factura que sale sola al cobrar: qué lleva y qué cuentas no la llevan.
+        const { invoiceDataForAccount } = require('../js/app');
+        const ts = '2026-10-31T12:00:00.000Z';
+        const sale = (name, price, extra = {}) => ({ uuid: crypto.randomUUID(), productId: 'pastel_pollo', name, price, timestamp: ts, ...extra });
+        assert.strictEqual(InvoiceRenderer.isConsumidorFinal({ client_rif: 'V-00000000' }), true, 'Invoice: V-00000000 is consumidor final');
+        const cfData = invoiceDataForAccount([
+            sale('Pastel de Pollo [chico flaco] (Pagado - Pago Móvil)', 2.5),
+            sale('Pastel de Pollo [chico flaco] (Pagado - Pago Móvil)', 2.5),
+            sale('Malta [chico flaco] (Pagado - Pago Móvil)', 0.8, { productId: 'malta', bcvRate: 250 })
+        ], 240);
+        assert.strictEqual(cfData.clientName, 'CONSUMIDOR FINAL', 'AutoInvoice: sin cédula sale a consumidor final, no con el apodo de la cuenta');
+        assert.strictEqual(cfData.clientRif, 'V-00000000', 'AutoInvoice: RIF de consumidor final');
+        assert.strictEqual(cfData.paymentMethod, 'Pago Móvil', 'AutoInvoice: forma de pago de la cuenta');
+        assert.strictEqual(cfData.bcvRate, 250, 'AutoInvoice: tasa con la que se cobró la cuenta');
+        assert.deepStrictEqual(cfData.items, [{ desc: 'Pastel de Pollo', qty: 2, price: 2.5 }, { desc: 'Malta', qty: 1, price: 0.8 }], 'AutoInvoice: ítems agrupados');
+        const rifData = invoiceDataForAccount([sale('Pastel de Queso [Miceven - J-12345678-9] (Pagado - Punto de Venta)', 2.5)], 240);
+        assert.strictEqual(rifData.clientName, 'Miceven', 'AutoInvoice: con RIF usa el nombre de la cuenta');
+        assert.strictEqual(rifData.clientRif, 'J-12345678-9', 'AutoInvoice: con RIF usa el RIF de la cuenta');
+        assert.strictEqual(rifData.bcvRate, 240, 'AutoInvoice: sin tasa en la venta usa la del día');
+        assert.strictEqual(invoiceDataForAccount([sale('Pastel de Pollo [Mesa 3]', 2.5)], 240).skip, 'sin cobrar', 'AutoInvoice: cuenta sin cobrar no lleva factura');
+        assert.strictEqual(invoiceDataForAccount([sale('Pastel de Pollo · Consumo personal [Ana] (Pagado - Efectivo Bs.)', 1.2)], 240).skip, 'personal', 'AutoInvoice: consumo del personal no lleva factura');
+        assert.strictEqual(invoiceDataForAccount([sale('Abono [Pedro] (Pagado - Efectivo $)', 5, { productId: 'abono' })], 240).skip, 'abono', 'AutoInvoice: abono de fiado no lleva factura');
+        // Delivery: va en la cuenta pero fuera de la factura talonario.
+        const withDelivery = invoiceDataForAccount([
+            sale('Pastel de Pollo [Ana] (Pagado - Pago Móvil)', 2.5),
+            sale('Delivery [Ana] (Pagado - Pago Móvil)', 3, { productId: 'delivery' })
+        ], 240);
+        assert.deepStrictEqual(withDelivery.items, [{ desc: 'Pastel de Pollo', qty: 1, price: 2.5 }], 'AutoInvoice: el delivery no va en la factura');
+        assert.strictEqual(invoiceDataForAccount([sale('Delivery [Ana] (Pagado - Efectivo $)', 3, { productId: 'delivery' })], 240).skip, 'delivery', 'AutoInvoice: cuenta de solo delivery no lleva factura');
+        console.log("✅ TEST PASSED: Factura talonario automática al cobrar (consumidor final, personal, sin cobrar, delivery)");
+        // Precio fijo en Bs: el talonario debe dar los mismos Bs que el ticket POS.
+        const fixedRate = 904.4485;
+        const fixedUsd = 2200 / fixedRate;
+        const fixedData = invoiceDataForAccount([
+            sale('Carne Molida [Ana] (Pagado - Pago Móvil)', fixedUsd, { bcvRate: fixedRate }),
+            sale('Carne Molida [Ana] (Pagado - Pago Móvil)', fixedUsd, { bcvRate: fixedRate })
+        ], 240);
+        const fixedLine = fixedData.items[0];
+        assert.strictEqual(Math.round(fixedLine.price * fixedRate * 100) / 100, 2200, 'AutoInvoice: precio fijo Bs 2.200 sigue en Bs 2.200 en el talonario (no 2,43 x tasa)');
+        assert.strictEqual(Math.round(fixedLine.qty * fixedLine.price * fixedRate * 100) / 100, 4400, 'AutoInvoice: total en Bs igual al del ticket POS');
+        console.log("✅ TEST PASSED: Talonario respeta el precio fijo en Bs");
+
+        // Producto extra: venta del local, va en la factura con su nombre.
+        const withExtra = invoiceDataForAccount([
+            sale('Pastel de Pollo [Ana] (Pagado - Pago Móvil)', 2.5),
+            sale('Jugo de naranja [Ana] (Pagado - Pago Móvil)', 1.5, { productId: 'extra' }),
+            sale('Jugo de naranja [Ana] (Pagado - Pago Móvil)', 1.5, { productId: 'extra' })
+        ], 240);
+        assert.deepStrictEqual(withExtra.items, [{ desc: 'Pastel de Pollo', qty: 1, price: 2.5 }, { desc: 'Jugo de naranja', qty: 2, price: 1.5 }], 'AutoInvoice: el producto extra va en la factura');
+        assert.strictEqual(Combos.cleanExtraName(' Jugo [x] (grande) · frío '), 'Jugo x grande frío', 'Extra: nombre sin corchetes ni paréntesis');
+        assert.strictEqual(Combos.cleanExtraName('   '), '', 'Extra: nombre vacío no sirve');
+        assert.strictEqual(Combos.parseAmount('1.500', 'bs'), 1500, 'Extra: Bs con punto de miles');
+        assert.strictEqual(Combos.parseAmount('1.500,50', 'bs'), 1500.5, 'Extra: Bs con miles y decimales');
+        assert.strictEqual(Combos.parseAmount('800', 'bs'), 800, 'Extra: Bs simple');
+        assert.strictEqual(Combos.parseAmount('2,5', 'usd'), 2.5, 'Extra: $ con coma');
+        assert.strictEqual(Combos.parseAmount('jugo', 'bs'), null, 'Extra: texto no sirve');
+        assert.strictEqual(Combos.parseAmount('500', 'usd'), null, 'Extra: tope en $');
+        assert.ok(Combos.isExtraSale({ productId: 'extra', name: 'Jugo [Ana]' }), 'Extra: reconoce la línea');
+        assert.ok(!Combos.isExtraSale({ productId: 'pollo', name: 'Pollo [Extra]' }), 'Extra: un cliente llamado Extra no es extra');
+        assert.strictEqual(Combos.extraUsdOf([{ productId: 'pollo', price: 2.5, quantity: 2 }, { productId: 'extra', price: 1.5, quantity: 2 }]), 3, 'Extra: monto de la cuenta');
+        console.log("✅ TEST PASSED: Producto extra (nombre y precio libres, va en la factura)");
+
+        // Delivery: monto libre en $, fuera de IVA.
+        assert.strictEqual(Combos.parseDeliveryUsd('2,5'), 2.5, 'Delivery: acepta coma decimal');
+        assert.strictEqual(Combos.parseDeliveryUsd('$3'), 3, 'Delivery: acepta el signo $');
+        assert.strictEqual(Combos.parseDeliveryUsd(''), 0, 'Delivery: vacío = sin delivery');
+        assert.strictEqual(Combos.parseDeliveryUsd('tres'), null, 'Delivery: texto no sirve');
+        assert.strictEqual(Combos.parseDeliveryUsd('500'), null, 'Delivery: tope contra un dedo de más');
+        assert.ok(Combos.isDeliverySale({ productId: 'delivery', name: 'Delivery [Ana]' }), 'Delivery: reconoce la línea por producto');
+        assert.ok(Combos.isDeliverySale('Delivery [Ana] (Pagado - Pago Móvil)'), 'Delivery: reconoce la venta por nombre');
+        assert.ok(!Combos.isDeliverySale({ productId: 'pollo', name: 'Pollo [Delivery]' }), 'Delivery: un cliente llamado Delivery no es delivery');
+        assert.strictEqual(Combos.deliveryUsdOf([{ productId: 'pollo', price: 2.5, quantity: 2 }, { productId: 'delivery', price: 3.5, quantity: 1 }]), 3.5, 'Delivery: monto de la cuenta');
+        console.log("✅ TEST PASSED: Delivery con monto libre fuera de IVA");
+
+        // Pedido web: entrega + datos del Pago Móvil en el WhatsApp del cliente.
+        const PedidoDelivery = require('../js/pedido-delivery');
+        const pedidoWeb = {
+            customer_name: 'María Pérez', customer_phone: '0412-1234567',
+            items: [{ name: 'Pastel de Pollo', qty: 2, price: 2.5 }], total: 5, payment_method: 'Pago Móvil',
+            delivery_method: 'delivery', delivery_address: '  Urb. Las Acacias,\n calle 5 ', delivery_reference: 'frente a la farmacia'
+        };
+        const waText = PedidoDelivery.buildWhatsappText({ ...pedidoWeb, total_bs: 4400 });
+        assert.ok(waText.includes('Total: $5.00 (Bs 4.400)'), 'PedidoDelivery: total en Bs para el Pago Móvil');
+        assert.ok(waText.includes('Delivery: Urb. Las Acacias, calle 5'), 'PedidoDelivery: dirección limpia en el WhatsApp');
+        assert.ok(waText.includes('Referencia: frente a la farmacia'), 'PedidoDelivery: punto de referencia');
+        assert.ok(waText.includes('se cobra aparte'), 'PedidoDelivery: nota del costo del delivery');
+        assert.ok(waText.includes('Banco Plaza') && waText.includes('J-508183134') && waText.includes('0412-0839311') && waText.includes('comprobante'),
+            'PedidoDelivery: datos del Pago Móvil y pedido de comprobante');
+        const waRetiro = PedidoDelivery.buildWhatsappText({ ...pedidoWeb, delivery_method: 'retiro', payment_method: 'Transferencia' });
+        assert.ok(waRetiro.includes('Retiro en el local') && !waRetiro.includes('Banco Plaza') && !waRetiro.includes('cobra aparte'),
+            'PedidoDelivery: retiro sin dirección ni datos de Pago Móvil');
+        assert.ok(PedidoDelivery.whatsappUrl(pedidoWeb).startsWith('https://wa.me/584120839311?text='), 'PedidoDelivery: va al WhatsApp de comprobantes');
+        console.log("✅ TEST PASSED: Pedido web con dirección y Pago Móvil en el WhatsApp");
+
+        // Buscador de clientes al cobrar: facturas + cuentas con cédula, sin repetidos.
+        const CF = require('../js/clientes-frecuentes');
+        assert.deepStrictEqual(CF.parseSaleClient('Pollo [Gina España - V-20172306] (Pagado - Pago Móvil)'), { name: 'Gina España', rif: 'V-20172306' }, 'Clientes: cédula desde la venta');
+        assert.deepStrictEqual(CF.parseSaleClient('Pollo [MICEVEN C.A - J-41302282-6]'), { name: 'MICEVEN C.A', rif: 'J-41302282-6' }, 'Clientes: RIF con guion');
+        assert.strictEqual(CF.parseSaleClient('Pollo [señor de lentes] (Pagado - Pago Móvil)'), null, 'Clientes: apodo sin cédula no cuenta');
+        assert.strictEqual(CF.rifKey('V- 20.172.306'), CF.rifKey('V-20172306'), 'Clientes: misma cédula escrita distinto');
+        assert.strictEqual(CF.rifKey('V-00000000'), null, 'Clientes: Consumidor final no entra');
+        const dir = CF.buildDirectory(CF.entriesFrom(
+            [{ client_name: 'Gina  España', client_rif: 'V- 20172306', sale_timestamp: '2026-11-01T10:00:00Z' },
+             { client_name: 'CONSUMIDOR FINAL', client_rif: 'V-00000000', sale_timestamp: '2026-11-02T10:00:00Z' },
+             { client_name: 'CVCONCA', client_rif: 'J-41297754', sale_timestamp: '2026-11-04T10:00:00Z' }],
+            [{ name: 'Pollo [Gina España - V-20172306] (Pagado - Pago Móvil)', timestamp: '2026-11-05T10:00:00Z' },
+             { name: 'Malta [Gina España - V-20172306] (Pagado - Pago Móvil)', timestamp: '2026-11-05T10:00:00Z' },
+             { name: 'Pollo [Cliente #4 - V-20172306]', timestamp: '2026-11-06T10:00:00Z' }]
+        ));
+        assert.strictEqual(dir.length, 2, 'Clientes: uno por cédula, sin Consumidor final');
+        assert.deepStrictEqual([dir[0].name, dir[0].rif, dir[0].visits], ['Gina España', 'V-20172306', 3], 'Clientes: nombre más reciente no genérico y visitas');
+        assert.strictEqual(CF.search(dir, 'gina espana')[0].rif, 'V-20172306', 'Clientes: busca sin acentos');
+        assert.strictEqual(CF.search(dir, '41297')[0].name, 'CVCONCA', 'Clientes: busca por número de cédula');
+        assert.strictEqual(CF.search(dir, 'pedro').length, 0, 'Clientes: sin resultados');
+        console.log("✅ TEST PASSED: Buscador de clientes frecuentes al cobrar");
+
         console.log("\n🎉 ALL UNIT TESTS PASSED ON REAL APPLICATION CODE! (100% Verification)");
         process.exit(0);
     }

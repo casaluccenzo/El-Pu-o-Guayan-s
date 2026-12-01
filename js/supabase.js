@@ -128,48 +128,14 @@ async function fetchAllPages(buildQuery) {
     return rows;
 }
 
-// Plan B, Task 4: reads move from client.from(...) (Supabase direct) to the
-// local PowerSync/SQLite database once it has actually synced at least once.
-// The db OBJECT exists from page load regardless of login (js/powersync/
-// client.js constructs it eagerly) -- but connect() only runs after a
-// successful login (handleUserLogin), and loadAllDataFromSupabase() runs
-// at app init, BEFORE any login. Gating on hasSynced (not just object
-// existence) matters: without it, that very first pre-login load would
-// read an empty local table instead of falling back to Supabase, and the
-// product catalog would render empty until after someone logs in.
-// A plain property access, not a call -- safe in Node under tests/unit.test.js
-// (global.window is shimmed there, but PowerSyncManager never gets defined,
-// so this is just undefined, not a ReferenceError).
-function getLocalDb() {
-    const manager = window.PowerSyncManager;
-    if (!manager || !manager.db) return null;
-    const status = manager.db.currentStatus;
-    if (!status || !status.hasSynced) return null;
-    return manager.db;
-}
+// 27/11/2026: PowerSync quitado por completo (v1.0.65). Desde la v1.0.58 ya
+// estaba apagado y todo leía y escribía directo en Supabase; ahora ya ni se
+// carga. Las funciones de abajo hablan solo con Supabase.
 
-// Postgres `numeric` columns are stored as SQLite TEXT locally (see
-// js/powersync/schema.js -- confirmed against PowerSync's own schema
-// generator: numeric -> text, never real, to avoid float rounding on money).
-// Supabase-direct already returns real numbers via PostgREST's JSON encoding,
-// so this is a no-op there -- applied unconditionally so both branches share
-// one mapper instead of duplicating the coercion per source.
+// Convierte a número las columnas `numeric` (null/undefined se dejan igual).
 function toNum(v) {
     return (v === null || v === undefined) ? v : Number(v);
 }
-
-// Plan B, Task 5: unica location existente (migracion 016b), NOT NULL sin
-// default en Postgres para products/ingredients/debts/expenses/
-// replenishments. schema.js no declara un default de columna en SQLite, asi
-// que un INSERT local que no la mencione explicitamente la deja en NULL --
-// y ese NULL explicito sube tal cual en el PUT (uploadData en connector.js),
-// violando la constraint NOT NULL (23502). connector.js descarta esos
-// errores 23xxx sin reintentar, así que la fila se pierde en Postgres para
-// siempre (aunque localmente parezca haberse guardado bien). Por eso todo
-// INSERT local nuevo de esas tablas tiene que setearla a mano; los UPDATE
-// (ON CONFLICT DO UPDATE) no la tocan porque la fila ya la trae bien desde
-// el sync inicial.
-const DEFAULT_LOCATION_ID = '00000000-0000-0000-0000-000000000001';
 
 // `initial_stock` is the day's load baseline and 0 is a legitimate value
 // (nothing loaded yet). Substituting `stock` for a missing value used to also
@@ -180,6 +146,8 @@ function mapProductRow(p) {
         ...p,
         price: toNum(p.price),
         cost: toNum(p.cost),
+        price_bs: toNum(p.price_bs),
+        cost_usd: toNum(p.cost_usd),
         initial_stock: (p.initial_stock !== null && p.initial_stock !== undefined) ? p.initial_stock : p.stock
     };
 }
@@ -205,54 +173,6 @@ function mapDebtRow(d, paidAmount = 0) {
 }
 
 async function fetchProducts() {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            // Plan B, Task 9 follow-up (Gemini, verificado): pastelitos.stock/
-            // initial_stock viven en la columna de products, pero esa columna
-            // solo la actualiza el trigger de Postgres (recompute_product_stock)
-            // cuando el INSERT de day_closes efectivamente llega a subir. Si el
-            // dispositivo cierra jornada offline y recarga la página ANTES de
-            // reconectar, la fila local de products nunca se tocó -- el stock
-            // de ayer "resucita" en pantalla hasta que sincroniza. La mutación
-            // optimista en memoria de closeDayAndResetLogs no sobrevive un
-            // reload (es un array de JS, no algo persistido), así que hace
-            // falta calcularlo en vivo acá, espejando la MISMA fórmula del
-            // trigger (migración 030, rama 'pastelitos') contra las tablas
-            // locales -- que sí están completas y actualizadas al instante
-            // via PowerSync, sin depender de ningún trigger. julianday(), no
-            // comparación de string: un movimiento insertado local puede
-            // quedar en formato "...Z" (JS) mientras day_closes.closed_at ya
-            // sincronizó de vuelta en formato Postgres (ver el mismo hallazgo
-            // en Task 7, voidSalesByTimestamp).
-            const rows = await localDb.getAll(`
-                SELECT
-                    p.id, p.name, p.min, p.max, p.unit, p.price, p.category, p.updated_at,
-                    p.cost, p.location_id, p.stock_computed, p.initial_stock_computed, p.max_computed,
-                    CASE WHEN p.category = 'pastelitos' THEN
-                        COALESCE((
-                            SELECT SUM(sm.delta) FROM stock_movements sm
-                            WHERE sm.product_id = p.id
-                              AND julianday(sm.created_at) > COALESCE((SELECT julianday(MAX(closed_at)) FROM day_closes), -1e18)
-                        ), 0)
-                    ELSE p.stock END AS stock,
-                    CASE WHEN p.category = 'pastelitos' THEN
-                        COALESCE((
-                            SELECT SUM(sm.delta) FROM stock_movements sm
-                            WHERE sm.product_id = p.id
-                              AND julianday(sm.created_at) > COALESCE((SELECT julianday(MAX(closed_at)) FROM day_closes), -1e18)
-                              AND sm.type = 'load'
-                        ), 0)
-                    ELSE p.initial_stock END AS initial_stock
-                FROM products p
-                ORDER BY p.name
-            `);
-            return rows.map(mapProductRow);
-        } catch (e) {
-            console.error("Error fetching products from PowerSync local DB:", e);
-            return null;
-        }
-    }
     if (!client) return null;
     try {
         const { data, error } = await client.from('products').select('*').order('name');
@@ -271,27 +191,6 @@ function currentSalesExpensesFilterTime() {
 }
 
 async function fetchSales() {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            // Plan B, Task 7: a voided sale (spec §5.2) must disappear from
-            // the register/reports exactly like a deleted one used to --
-            // loadAllDataFromSupabase() already treats anything absent from
-            // this result as removed locally (see the comment below), so
-            // filtering it out here is enough for the normal full-refetch
-            // path. The Realtime echo path is separate (see
-            // handleRealtimeDbUpdate in app.js), since that one patches
-            // salesLog in place instead of refetching.
-            const rows = await localDb.getAll(
-                'SELECT * FROM sales WHERE timestamp >= ? AND voided_at IS NULL ORDER BY timestamp ASC, uuid ASC',
-                [currentSalesExpensesFilterTime()]
-            );
-            return rows.map(mapSaleRow);
-        } catch (e) {
-            console.error("Error fetching sales from PowerSync local DB:", e);
-            return null;
-        }
-    }
     if (!client) return null;
     try {
         const filterTime = currentSalesExpensesFilterTime();
@@ -317,19 +216,6 @@ async function fetchSales() {
 }
 
 async function fetchExpenses() {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            const rows = await localDb.getAll(
-                'SELECT * FROM expenses WHERE timestamp >= ? ORDER BY timestamp ASC, uuid ASC',
-                [currentSalesExpensesFilterTime()]
-            );
-            return rows.map(mapExpenseRow);
-        } catch (e) {
-            console.error("Error fetching expenses from PowerSync local DB:", e);
-            return null;
-        }
-    }
     if (!client) return null;
     try {
         // Paged for the same reason as fetchSales above.
@@ -346,25 +232,6 @@ async function fetchExpenses() {
 }
 
 async function fetchDebts() {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            const rows = await localDb.getAll('SELECT * FROM debts ORDER BY timestamp DESC');
-            // Local aggregate, not a server round-trip: debt_payments' local
-            // INSERT (insertDebtPayment) applies to this same SQLite view
-            // instantly, so unlike products/stock_movements (Task 6) there's
-            // no trigger-lag window where a refetch could read a stale
-            // balance -- nothing here needs a pending-write guard.
-            const paidRows = await localDb.getAll(
-                'SELECT debt_uuid, SUM(CAST(amount AS REAL)) as paid FROM debt_payments GROUP BY debt_uuid'
-            );
-            const paidByUuid = new Map(paidRows.map(p => [p.debt_uuid, p.paid]));
-            return rows.map(d => mapDebtRow(d, paidByUuid.get(d.uuid) || 0));
-        } catch (e) {
-            console.error("Error fetching debts from PowerSync local DB:", e);
-            return null;
-        }
-    }
     if (!client) return null;
     try {
         const { data, error } = await client.from('debts').select('*').order('timestamp', { ascending: false });
@@ -384,16 +251,6 @@ async function fetchDebts() {
 }
 
 async function fetchReplenishments() {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            const rows = await localDb.getAll("SELECT * FROM replenishments WHERE status != 'recibido'");
-            return rows.map(r => ({ ...r, productId: r.product_id }));
-        } catch (e) {
-            console.error("Error fetching replenishments from PowerSync local DB:", e);
-            return null;
-        }
-    }
     if (!client) return null;
     try {
         const { data, error } = await client.from('replenishments').select('*').neq('status', 'recibido');
@@ -410,16 +267,6 @@ function mapIngredientRow(i) {
 }
 
 async function fetchIngredients() {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            const rows = await localDb.getAll('SELECT * FROM ingredients ORDER BY name');
-            return rows.map(mapIngredientRow);
-        } catch (e) {
-            console.error("Error fetching ingredients from PowerSync local DB:", e);
-            return null;
-        }
-    }
     if (!client) return null;
     try {
         const { data, error } = await client.from('ingredients').select('*').order('name');
@@ -447,40 +294,6 @@ async function fetchPedidosOnline() {
 
 async function upsertProduct(product) {
     const initialStock = (product.initial_stock !== undefined && product.initial_stock !== null) ? product.initial_stock : (product.stock || 0);
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            // Las tablas locales de PowerSync son VISTAS (INSTEAD OF triggers),
-            // no tablas reales -- "ON CONFLICT ... DO UPDATE" tira "cannot
-            // UPSERT a view" (confirmado en un navegador real). INSERT OR
-            // REPLACE si funciona ahi, y PowerSync lo captura como un solo PUT
-            // (no un DELETE+INSERT), asi que no arriesga violar la FK real de
-            // stock_movements.product_id -> products.id.
-            // products tiene columnas sombra (migracion 029) que este payload
-            // no toca -- las mantiene el trigger de Postgres. REPLACE reescribe
-            // la fila entera, asi que hay que releerlas primero o quedan NULL
-            // localmente y ese NULL sube pisando el valor real en Postgres.
-            const existing = await localDb.getOptional(
-                'SELECT stock_computed, initial_stock_computed, max_computed FROM products WHERE id = ?',
-                [product.id]
-            );
-            await localDb.execute(
-                `INSERT OR REPLACE INTO products
-                   (id, name, stock, min, max, unit, price, cost, category, initial_stock, updated_at,
-                    location_id, stock_computed, initial_stock_computed, max_computed)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [product.id, product.name, product.stock, product.min, product.max, product.unit,
-                 String(product.price), String(product.cost || 0), product.category, initialStock,
-                 new Date().toISOString(), DEFAULT_LOCATION_ID,
-                 existing ? existing.stock_computed : null,
-                 existing ? existing.initial_stock_computed : null,
-                 existing ? existing.max_computed : null]
-            );
-        } catch (e) {
-            console.error("PowerSync local upsertProduct failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     const payload = {
         id: product.id,
@@ -491,10 +304,12 @@ async function upsertProduct(product) {
         unit: product.unit,
         price: product.price,
         cost: product.cost || 0,
+        price_bs: product.price_bs > 0 ? product.price_bs : null,
         category: product.category,
         initial_stock: initialStock,
         updated_at: new Date().toISOString()
     };
+    if ('cost_usd' in product) payload.cost_usd = product.cost_usd > 0 ? product.cost_usd : null;
     try {
         const { error } = await client.from('products').upsert(payload);
         if (error) throw error;
@@ -505,7 +320,7 @@ async function upsertProduct(product) {
 
 // Plan B, Task 12: updateProductStock predates Task 6/9's append-only stock
 // model (stock_movements + the recompute trigger). Its one remaining caller
-// (loadAllDataFromSupabase's missing-default-product backfill, js/app.js)
+// (loadAllDataFromSupabase's missing-default-product backfill, js/app/)
 // was switched to upsertProduct(p) instead -- .update() silently no-ops on a
 // row that doesn't exist yet, which upsert doesn't. insertStockMovement and
 // resetPastelitoCapacity cover everything else it used to do.
@@ -522,21 +337,30 @@ async function upsertProduct(product) {
 // Esta función existe solo para esa columna puntual, local-first para que
 // sobreviva un reload offline igual que cualquier otra escritura de Task 5+.
 async function resetPastelitoCapacity(id) {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            await localDb.execute('UPDATE products SET max = 0 WHERE id = ?', [id]);
-        } catch (e) {
-            console.error("PowerSync local resetPastelitoCapacity failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     try {
         const { error } = await client.from('products').update({ max: 0 }).eq('id', id);
         if (error) throw error;
     } catch (e) {
         console.error("Supabase resetPastelitoCapacity failed:", e);
+    }
+}
+
+// Rentabilidad: guarda SOLO el costo (Bs) de un producto. No reescribe precio,
+// stock ni nada más -- a diferencia de upsertProduct, que reemplaza la fila.
+// costUsd (opcional): costo en dólares (migracion 049). null = el costo
+// queda solo en Bs y se borra el de dólares que hubiera.
+async function updateProductCost(id, costBs, costUsd = null) {
+    const cost = Math.max(0, Number(costBs) || 0);
+    const usd = Number(costUsd) > 0 ? Number(costUsd) : null;
+    if (!client) return false;
+    try {
+        const { error } = await client.from('products').update({ cost, cost_usd: usd, updated_at: new Date().toISOString() }).eq('id', id);
+        if (error) throw error;
+        return true;
+    } catch (e) {
+        console.error("Supabase updateProductCost failed:", e);
+        return false;
     }
 }
 
@@ -551,19 +375,6 @@ async function resetPastelitoCapacity(id) {
 async function insertStockMovement({ productId, delta, type, sourceUuid = null, deviceId = null, note = null }) {
     const id = crypto.randomUUID ? crypto.randomUUID() : 'sm_' + Math.random().toString(36).substring(2) + Date.now().toString(36);
     const createdAt = new Date().toISOString();
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            await localDb.execute(
-                `INSERT INTO stock_movements (id, product_id, delta, type, source_uuid, device_id, created_at, location_id, note)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [id, productId, delta, type, sourceUuid, deviceId, createdAt, DEFAULT_LOCATION_ID, note]
-            );
-        } catch (e) {
-            console.error("PowerSync local insertStockMovement failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     const payload = {
         id, product_id: productId, delta, type, source_uuid: sourceUuid,
@@ -577,44 +388,7 @@ async function insertStockMovement({ productId, delta, type, sourceUuid = null, 
     }
 }
 
-// Task 6 Step 2: mientras un stock_movement recien insertado no subio a
-// Postgres todavia, recompute_product_stock() no corrio -- el stock/max/
-// initial_stock locales de ese producto quedan un instante desactualizados
-// respecto al valor optimista que ya se mostro en pantalla. Un refetch de
-// productos en esa ventana (loadAllDataFromSupabase, cada 3 min o al
-// reconectar) pisaria ese valor optimista con el viejo. `getCrudBatch` es de
-// solo lectura si no se llama a `.complete()` -- a diferencia de
-// `getNextCrudTransaction()` (que Task 5 SI drena), esto es un peek seguro,
-// no vacia la cola.
-async function getPendingStockMovementProductIds() {
-    const localDb = getLocalDb();
-    if (!localDb) return new Set();
-    try {
-        const batch = await localDb.getCrudBatch(1000);
-        const ids = new Set();
-        if (!batch) return ids;
-        for (const entry of batch.crud) {
-            if (entry.table === 'stock_movements' && entry.opData && entry.opData.product_id) {
-                ids.add(entry.opData.product_id);
-            }
-        }
-        return ids;
-    } catch (e) {
-        console.error("getPendingStockMovementProductIds failed:", e);
-        return new Set();
-    }
-}
-
 async function deleteProduct(id) {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            await localDb.execute('DELETE FROM products WHERE id = ?', [id]);
-        } catch (e) {
-            console.error("PowerSync local deleteProduct failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     try {
         const { error } = await client.from('products').delete().eq('id', id);
@@ -640,91 +414,135 @@ async function deleteProduct(id) {
 // SQLite has no equivalent, so any column the caller's `sale` object doesn't
 // carry (voided_at/void_reason/bcv_rate/cost_at_sale) has to be read back
 // first or it gets silently NULLed on an update.
-async function upsertSaleLocal(localDb, sale) {
-    const existing = await localDb.getOptional(
-        'SELECT voided_at, void_reason, bcv_rate, cost_at_sale, location_id FROM sales WHERE id = ?',
-        [sale.uuid]
-    );
-    const bcvRate = (sale.bcvRate ?? sale.bcv_rate) ?? (existing ? existing.bcv_rate : null);
-    const costAtSale = (sale.cost ?? sale.cost_at_sale) ?? (existing ? existing.cost_at_sale : null);
-    await localDb.execute(
-        `INSERT OR REPLACE INTO sales
-           (id, uuid, product_id, name, price, timestamp, bcv_rate, cost_at_sale, voided_at, void_reason, location_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [sale.uuid, sale.uuid, sale.productId, sale.name, String(sale.price), sale.timestamp,
-         bcvRate != null ? String(bcvRate) : null, costAtSale != null ? String(costAtSale) : null,
-         existing ? existing.voided_at : null, existing ? existing.void_reason : null,
-         existing ? existing.location_id : DEFAULT_LOCATION_ID]
-    );
+
+function salePayload(sale) {
+    return {
+        uuid: sale.uuid,
+        product_id: sale.productId,
+        name: sale.name,
+        price: sale.price,
+        timestamp: sale.timestamp,
+        bcv_rate: sale.bcvRate || sale.bcv_rate || window.bcvRate || null,
+        cost_at_sale: (sale.cost !== undefined && sale.cost !== null) ? sale.cost
+            : ((sale.cost_at_sale !== undefined && sale.cost_at_sale !== null) ? sale.cost_at_sale : null)
+    };
+}
+
+// 23505 = la venta ya está en el servidor (un reintento de algo que sí
+// llegó). Para la cola de pendientes eso cuenta como guardada.
+function isDuplicateKeyError(e) {
+    return !!e && (e.code === '23505' || /duplicate key/i.test(e.message || ''));
+}
+
+// Sube ventas y devuelve los uuid que el servidor confirmó (incluidas las que
+// ya tenía). Un lote con una venta repetida falla entero en Postgres, así que
+// en ese caso se reintenta venta por venta.
+async function writeSalesToServer(sales) {
+    const confirmed = [];
+    if (!client || sales.length === 0) return confirmed;
+    const { error } = await client.from('sales').insert(sales.map(salePayload));
+    if (!error) return sales.map(s => s.uuid);
+    if (!isDuplicateKeyError(error)) throw error;
+    if (sales.length === 1) return [sales[0].uuid];
+    let lastError = null;
+    for (const sale of sales) {
+        const { error: rowError } = await client.from('sales').insert(salePayload(sale));
+        if (!rowError || isDuplicateKeyError(rowError)) {
+            confirmed.push(sale.uuid);
+        } else {
+            lastError = rowError;
+        }
+    }
+    if (confirmed.length === 0 && lastError) throw lastError;
+    return confirmed;
+}
+
+function notifyPendingSalesChanged() {
+    if (typeof window.updateSyncStatusUI === 'function') window.updateSyncStatusUI();
+}
+
+// Toda venta nueva pasa por aquí: se anota en la cola ANTES de escribirla y
+// sale de la cola solo cuando el servidor la confirma. Si falla (sin
+// internet, sesión caída), queda en la cola y flushPendingSales() la sube
+// después. Devuelve true si quedó guardada en el servidor.
+async function insertSales(sales) {
+    const list = (Array.isArray(sales) ? sales : [sales]).filter(s => s && s.uuid);
+    if (list.length === 0) return true;
+    if (!client) return false;
+    if (window.StorageManager && window.StorageManager.addPendingSales) {
+        window.StorageManager.addPendingSales(list);
+    }
+    try {
+        const confirmed = await writeSalesToServer(list);
+        if (window.StorageManager && window.StorageManager.removePendingSales) {
+            window.StorageManager.removePendingSales(confirmed);
+        }
+        notifyPendingSalesChanged();
+        return confirmed.length === list.length;
+    } catch (e) {
+        console.error("Supabase insertSales failed -- queued for retry:", e);
+        notifyPendingSalesChanged();
+        if (window.UIManager && window.UIManager.showToast) {
+            window.UIManager.showToast("⚠️ Sin conexión con el servidor: la venta quedó guardada en este equipo y se enviará sola al volver internet.", "fa-solid fa-triangle-exclamation");
+        }
+        return false;
+    }
 }
 
 async function insertSale(sale) {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            await upsertSaleLocal(localDb, sale);
-        } catch (e) {
-            console.error("PowerSync local insertSale failed:", e);
-        }
-        return;
-    }
-    if (!client) return;
-    const payload = {
-        uuid: sale.uuid,
-        product_id: sale.productId,
-        name: sale.name,
-        price: sale.price,
-        timestamp: sale.timestamp,
-        bcv_rate: sale.bcvRate || window.bcvRate || null,
-        cost_at_sale: (sale.cost !== undefined && sale.cost !== null) ? sale.cost : null
-    };
-    try {
-        const { error } = await client.from('sales').insert(payload);
-        if (error) throw error;
-    } catch (e) {
-        console.error("Supabase insertSale failed:", e);
-    }
+    return insertSales([sale]);
 }
 
-async function insertSales(sales) {
-    if (!Array.isArray(sales) || sales.length === 0) return;
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            for (const sale of sales) await upsertSaleLocal(localDb, sale);
-        } catch (e) {
-            console.error("PowerSync local insertSales batch failed:", e);
-        }
-        return;
+// Reintenta las ventas pendientes de este equipo. Las que el usuario deshizo
+// mientras seguían pendientes (lápida en deleted_sales_uuids) se descartan
+// en vez de subirse. Devuelve { sent, remaining }.
+async function flushPendingSales() {
+    if (!client || !window.StorageManager || !window.StorageManager.loadPendingSales) {
+        return { sent: 0, remaining: 0 };
     }
-    if (!client) return;
-    const payloads = sales.map(sale => ({
-        uuid: sale.uuid,
-        product_id: sale.productId,
-        name: sale.name,
-        price: sale.price,
-        timestamp: sale.timestamp,
-        bcv_rate: sale.bcvRate || window.bcvRate || null,
-        cost_at_sale: (sale.cost !== undefined && sale.cost !== null) ? sale.cost : null
-    }));
+    if (flushPendingSales._running) return flushPendingSales._running;
+    flushPendingSales._running = (async () => {
+        const deleted = new Set(window.StorageManager.loadDeletedSalesUuids() || []);
+        const pending = window.StorageManager.loadPendingSales();
+        const undone = pending.filter(s => deleted.has(s.uuid)).map(s => s.uuid);
+        if (undone.length > 0) window.StorageManager.removePendingSales(undone);
+        const toSend = pending.filter(s => !deleted.has(s.uuid));
+        if (toSend.length === 0) {
+            notifyPendingSalesChanged();
+            return { sent: 0, remaining: 0 };
+        }
+        let confirmed = [];
+        try {
+            confirmed = await writeSalesToServer(toSend);
+        } catch (e) {
+            console.warn(`No se pudieron enviar ${toSend.length} venta(s) pendientes; se reintentará.`, e);
+        }
+        window.StorageManager.removePendingSales(confirmed);
+        notifyPendingSalesChanged();
+        const remaining = toSend.length - confirmed.length;
+        if (confirmed.length > 0) {
+            console.log(`${confirmed.length} venta(s) pendientes enviadas al servidor.`);
+            if (window.UIManager && window.UIManager.showToast) {
+                window.UIManager.showToast(`✅ ${confirmed.length} venta(s) guardadas sin conexión ya se enviaron al servidor.`, "fa-solid fa-cloud-arrow-up");
+            }
+        }
+        return { sent: confirmed.length, remaining };
+    })();
     try {
-        const { error } = await client.from('sales').insert(payloads);
-        if (error) throw error;
-    } catch (e) {
-        console.error("Supabase insertSales batch failed:", e);
+        return await flushPendingSales._running;
+    } finally {
+        flushPendingSales._running = null;
     }
 }
 
 async function upsertSales(sales) {
     if (!Array.isArray(sales) || sales.length === 0) return;
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            for (const sale of sales) await upsertSaleLocal(localDb, sale);
-        } catch (e) {
-            console.error("PowerSync local upsertSales batch failed:", e);
-        }
-        return;
+    // Si alguna sigue pendiente de subir (hecha sin conexión), actualizar
+    // también su copia en la cola para que no se suba con el nombre viejo.
+    if (window.StorageManager && window.StorageManager.loadPendingSales) {
+        const pendingUuids = new Set(window.StorageManager.loadPendingSales().map(s => s.uuid));
+        const renamed = sales.filter(s => s && pendingUuids.has(s.uuid));
+        if (renamed.length > 0) window.StorageManager.addPendingSales(renamed);
     }
     if (!client) return;
     // Partial-column upsert on purpose: PostgREST only SETs the columns
@@ -754,18 +572,6 @@ async function upsertSales(sales) {
 // works against PowerSync's local views.
 async function voidSale(uuid, reason) {
     const nowIso = new Date().toISOString();
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            await localDb.execute(
-                'UPDATE sales SET voided_at = ?, void_reason = ? WHERE id = ?',
-                [nowIso, reason || null, uuid]
-            );
-        } catch (e) {
-            console.error("PowerSync local voidSale failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     try {
         const { error } = await client.from('sales').update({ voided_at: nowIso, void_reason: reason || null }).eq('uuid', uuid);
@@ -800,30 +606,6 @@ async function voidSale(uuid, reason) {
 async function voidSalesByTimestamp(timestamp, reason) {
     if (!timestamp) return false;
     const nowIso = new Date().toISOString();
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            // julianday(...) instead of a raw string match: a sale's timestamp
-            // is inserted locally as JS's toISOString() ("...462Z"), but once
-            // it round-trips through Postgres and syncs back down, the same
-            // instant reads back as Postgres' own timestamptz format
-            // ("...462+00:00") -- a different string for the same moment.
-            // sessionStorage can hold whichever format was current when the
-            // edit started, so a raw `timestamp = ?` silently matched zero
-            // rows the moment a background resync landed mid-edit (confirmed
-            // in a real browser: both formats parse to the identical
-            // julianday value, a plain string compare does not see them as
-            // equal).
-            const result = await localDb.execute(
-                'UPDATE sales SET voided_at = ?, void_reason = ? WHERE julianday(timestamp) = julianday(?) AND voided_at IS NULL RETURNING id',
-                [nowIso, reason || null, timestamp]
-            );
-            return !!(result.rows && result.rows.length > 0);
-        } catch (e) {
-            console.error("PowerSync local voidSalesByTimestamp failed:", e);
-            return false;
-        }
-    }
     if (!client) return false;
     try {
         // .select() forces Postgres to hand back the rows it actually voided.
@@ -845,21 +627,6 @@ async function voidSalesByTimestamp(timestamp, reason) {
 }
 
 async function insertExpense(expense) {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            await localDb.execute(
-                `INSERT INTO expenses (id, uuid, description, amount, timestamp, category, currency, bcv_rate, location_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [expense.uuid, expense.uuid, expense.description, String(expense.amount), expense.timestamp,
-                 expense.category || null, expense.currency || 'USD',
-                 expense.bcv_rate != null ? String(expense.bcv_rate) : null, DEFAULT_LOCATION_ID]
-            );
-        } catch (e) {
-            console.error("PowerSync local insertExpense failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     const payload = {
         uuid: expense.uuid,
@@ -879,15 +646,6 @@ async function insertExpense(expense) {
 }
 
 async function deleteExpense(uuid) {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            await localDb.execute('DELETE FROM expenses WHERE id = ?', [uuid]);
-        } catch (e) {
-            console.error("PowerSync local deleteExpense failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     try {
         const { error } = await client.from('expenses').delete().eq('uuid', uuid);
@@ -899,16 +657,6 @@ async function deleteExpense(uuid) {
 
 async function deleteExpenses(uuids) {
     if (!Array.isArray(uuids) || uuids.length === 0) return;
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            const placeholders = uuids.map(() => '?').join(', ');
-            await localDb.execute(`DELETE FROM expenses WHERE id IN (${placeholders})`, uuids);
-        } catch (e) {
-            console.error("PowerSync local deleteExpenses batch failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     try {
         const { error } = await client.from('expenses').delete().in('uuid', uuids);
@@ -925,23 +673,6 @@ async function upsertDebt(debt) {
     // debt (addDebt's "new client" branch), where there are no payments yet
     // so the two are identical anyway.
     const amountToStore = (debt.originalAmount !== undefined && debt.originalAmount !== null) ? debt.originalAmount : debt.amount;
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            // INSERT OR REPLACE, no ON CONFLICT DO UPDATE -- ver nota en
-            // upsertProduct ("cannot UPSERT a view"). debts no tiene columnas
-            // sombra, asi que reescribir la fila entera es seguro.
-            await localDb.execute(
-                `INSERT OR REPLACE INTO debts (id, uuid, client_name, amount, description, timestamp, location_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-                [debt.uuid, debt.uuid, debt.clientName, String(amountToStore), debt.description,
-                 debt.timestamp, DEFAULT_LOCATION_ID]
-            );
-        } catch (e) {
-            console.error("PowerSync local upsertDebt failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     const payload = {
         uuid: debt.uuid,
@@ -959,15 +690,6 @@ async function upsertDebt(debt) {
 }
 
 async function deleteDebt(uuid) {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            await localDb.execute('DELETE FROM debts WHERE id = ?', [uuid]);
-        } catch (e) {
-            console.error("PowerSync local deleteDebt failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     try {
         const { error } = await client.from('debts').delete().eq('uuid', uuid);
@@ -983,19 +705,6 @@ async function deleteDebt(uuid) {
 async function insertDebtPayment(debtUuid, amount, method, deviceId) {
     const id = crypto.randomUUID ? crypto.randomUUID() : 'dp_' + Math.random().toString(36).substring(2) + Date.now().toString(36);
     const createdAt = new Date().toISOString();
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            await localDb.execute(
-                `INSERT INTO debt_payments (id, debt_uuid, amount, method, device_id, created_at, location_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-                [id, debtUuid, String(amount), method || null, deviceId || null, createdAt, DEFAULT_LOCATION_ID]
-            );
-        } catch (e) {
-            console.error("PowerSync local insertDebtPayment failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     const payload = {
         id, debt_uuid: debtUuid, amount, method: method || null,
@@ -1023,23 +732,6 @@ async function updatePedidoStatus(id, status) {
 }
 
 async function upsertReplenishment(repl) {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            // INSERT OR REPLACE, no ON CONFLICT DO UPDATE -- ver nota en
-            // upsertProduct ("cannot UPSERT a view"). replenishments no tiene
-            // columnas sombra, asi que reescribir la fila entera es seguro.
-            await localDb.execute(
-                `INSERT OR REPLACE INTO replenishments (id, uuid, product_id, name, amount, unit, status, timestamp, location_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [repl.uuid, repl.uuid, repl.productId, repl.name, repl.amount, repl.unit, repl.status,
-                 repl.timestamp, DEFAULT_LOCATION_ID]
-            );
-        } catch (e) {
-            console.error("PowerSync local upsertReplenishment failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     const payload = {
         uuid: repl.uuid,
@@ -1059,15 +751,6 @@ async function upsertReplenishment(repl) {
 }
 
 async function deleteReplenishment(uuid) {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            await localDb.execute('DELETE FROM replenishments WHERE id = ?', [uuid]);
-        } catch (e) {
-            console.error("PowerSync local deleteReplenishment failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     try {
         const { error } = await client.from('replenishments').delete().eq('uuid', uuid);
@@ -1078,22 +761,6 @@ async function deleteReplenishment(uuid) {
 }
 
 async function upsertIngredient(ing) {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            // INSERT OR REPLACE, no ON CONFLICT DO UPDATE -- ver nota en
-            // upsertProduct ("cannot UPSERT a view"). ingredients no tiene
-            // columnas sombra, asi que reescribir la fila entera es seguro.
-            await localDb.execute(
-                `INSERT OR REPLACE INTO ingredients (id, name, stock, unit, updated_at, location_id)
-                 VALUES (?, ?, ?, ?, ?, ?)`,
-                [ing.id, ing.name, String(ing.stock), ing.unit, new Date().toISOString(), DEFAULT_LOCATION_ID]
-            );
-        } catch (e) {
-            console.error("PowerSync local upsertIngredient failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     const payload = {
         id: ing.id,
@@ -1193,6 +860,294 @@ function getClient() {
     return client;
 }
 
+/**
+ * Emite la factura carta de una cuenta (o devuelve la que ya tenía: la base
+ * nunca le da dos números a la misma cuenta). Necesita conexión: el
+ * correlativo lo reparte la base para que dos cajas no choquen.
+ * @returns {Promise<{invoice: Object|null, error: string|null}>}
+ */
+async function issueInvoice({ saleTimestamp, clientName, clientRif, clientAddress, clientPhone, clientEmail, paymentMethod, bcvRate, items }) {
+    if (!client) return { invoice: null, error: 'Sin conexión con el servidor.' };
+    try {
+        const { data, error } = await client.rpc('issue_invoice', {
+            p_sale_timestamp: saleTimestamp,
+            p_client_name: clientName,
+            p_client_rif: clientRif,
+            p_client_address: clientAddress || '',
+            p_client_phone: clientPhone || '',
+            p_client_email: clientEmail || '',
+            p_payment_method: paymentMethod || '',
+            p_bcv_rate: bcvRate,
+            p_items: items
+        });
+        if (error) throw error;
+        return { invoice: data, error: null };
+    } catch (err) {
+        console.error('issueInvoice:', err);
+        return { invoice: null, error: err.message || 'No se pudo emitir la factura.' };
+    }
+}
+
+// ================= NOTAS DE ENTREGA (migración 054) =================
+
+/**
+ * Emite (o devuelve, si ya existe) la nota de entrega de una cuenta
+ * (source 'venta' + saleTimestamp) o de un pedido en línea confirmado
+ * (source 'pedido' + pedidoId). Los productos los arma la base.
+ */
+async function issueDeliveryNote({ source, saleTimestamp = null, pedidoId = null, clientName = '', clientRif = '', clientPhone = '', showPrices = true, notes = '', bcvRate = null }) {
+    if (!client) return { note: null, error: 'Sin conexión con el servidor.' };
+    try {
+        const { data, error } = await client.rpc('issue_delivery_note', {
+            p_source: source,
+            p_sale_timestamp: saleTimestamp,
+            p_pedido_id: pedidoId,
+            p_client_name: clientName || '',
+            p_client_rif: clientRif || '',
+            p_client_phone: clientPhone || '',
+            p_show_prices: showPrices !== false,
+            p_notes: notes || '',
+            p_bcv_rate: bcvRate > 0 ? bcvRate : null
+        });
+        if (error) throw error;
+        return { note: data, error: null };
+    } catch (err) {
+        console.error('issueDeliveryNote:', err);
+        return { note: null, error: err.message || 'No se pudo emitir la nota de entrega.' };
+    }
+}
+
+/** Nota ya emitida para una cuenta o un pedido, o null. */
+async function fetchDeliveryNoteFor({ saleTimestamp = null, pedidoId = null }) {
+    if (!client) return null;
+    try {
+        let q = client.from('delivery_notes').select('*').limit(1);
+        q = pedidoId ? q.eq('pedido_id', pedidoId) : q.eq('sale_timestamp', saleTimestamp);
+        const { data, error } = await q;
+        if (error) throw error;
+        return (data && data[0]) || null;
+    } catch (err) {
+        console.error('fetchDeliveryNoteFor:', err);
+        return null;
+    }
+}
+
+/** Últimas notas de entrega del local (las más nuevas primero). */
+async function fetchDeliveryNotes({ limit = 200 } = {}) {
+    if (!client) return { notes: [], error: 'Sin conexión con el servidor.' };
+    try {
+        const { data, error } = await client.from('delivery_notes').select('*')
+            .order('issued_at', { ascending: false }).limit(limit);
+        if (error) throw error;
+        return { notes: data || [], error: null };
+    } catch (err) {
+        console.error('fetchDeliveryNotes:', err);
+        return { notes: [], error: err.message || 'No se pudieron cargar las notas.' };
+    }
+}
+
+async function markDeliveryNoteDelivered(id, receivedByName, receivedByRif) {
+    if (!client) return { note: null, error: 'Sin conexión con el servidor.' };
+    try {
+        const { data, error } = await client.rpc('mark_delivery_note_delivered', {
+            p_id: id, p_received_by_name: receivedByName, p_received_by_rif: receivedByRif || ''
+        });
+        if (error) throw error;
+        return { note: data, error: null };
+    } catch (err) {
+        console.error('markDeliveryNoteDelivered:', err);
+        return { note: null, error: err.message || 'No se pudo marcar como entregada.' };
+    }
+}
+
+/** Anula una nota (solo admin, lo controla la base). */
+async function voidDeliveryNote(id, reason) {
+    if (!client) return { note: null, error: 'Sin conexión con el servidor.' };
+    try {
+        const { data, error } = await client.rpc('void_delivery_note', { p_id: id, p_reason: reason });
+        if (error) throw error;
+        return { note: data, error: null };
+    } catch (err) {
+        console.error('voidDeliveryNote:', err);
+        return { note: null, error: err.message || 'No se pudo anular la nota.' };
+    }
+}
+
+/**
+ * Factura ya emitida para una cuenta, o null si todavía no tiene.
+ */
+async function fetchInvoiceForSale(saleTimestamp) {
+    if (!client) return null;
+    try {
+        const { data, error } = await client.rpc('get_invoice_for_sale', { p_sale_timestamp: saleTimestamp });
+        if (error) throw error;
+        return data || null;
+    } catch (err) {
+        console.error('fetchInvoiceForSale:', err);
+        return null;
+    }
+}
+
+/**
+ * Anula una factura emitida (solo admin, lo controla la base). Queda guardada
+ * con su número y marcada ANULADA; ver supabase/migrations/043_void_invoices.sql.
+ */
+async function voidInvoice(number, reason) {
+    if (!client) return { invoice: null, error: 'Sin conexión con el servidor.' };
+    try {
+        const { data, error } = await client.rpc('void_invoice', { p_number: number, p_reason: reason });
+        if (error) throw error;
+        return { invoice: data, error: null };
+    } catch (err) {
+        console.error('voidInvoice:', err);
+        return { invoice: null, error: err.message || 'No se pudo anular la factura.' };
+    }
+}
+
+/**
+ * Número que llevará la próxima factura, o null sin conexión.
+ * Ver supabase/migrations/045_invoice_numbering.sql.
+ */
+async function fetchInvoiceNextNumber() {
+    if (!client) return null;
+    try {
+        const { data, error } = await client.rpc('get_invoice_next_number');
+        if (error) throw error;
+        return typeof data === 'number' ? data : null;
+    } catch (err) {
+        console.error('fetchInvoiceNextNumber:', err);
+        return null;
+    }
+}
+
+/**
+ * Cambia el número de la próxima factura (solo admin). La base no deja
+ * ponerlo en un número ya usado ni por debajo de la mayor emitida.
+ */
+async function setInvoiceNextNumber(next) {
+    if (!client) return { next: null, error: 'Sin conexión con el servidor.' };
+    try {
+        const { data, error } = await client.rpc('set_invoice_next_number', { p_next: next });
+        if (error) throw error;
+        return { next: data, error: null };
+    } catch (err) {
+        console.error('setInvoiceNextNumber:', err);
+        return { next: null, error: err.message || 'No se pudo cambiar el correlativo.' };
+    }
+}
+
+/**
+ * Corrige el N° y/o el número de control de una factura ya emitida (solo
+ * admin). El cambio queda registrado con el valor anterior y el motivo.
+ */
+async function renumberInvoice(number, newNumber, newControl, reason) {
+    if (!client) return { invoice: null, error: 'Sin conexión con el servidor.' };
+    try {
+        const { data, error } = await client.rpc('renumber_invoice', {
+            p_number: number, p_new_number: newNumber, p_new_control: newControl || '', p_reason: reason
+        });
+        if (error) throw error;
+        return { invoice: data, error: null };
+    } catch (err) {
+        console.error('renumberInvoice:', err);
+        return { invoice: null, error: err.message || 'No se pudo corregir la factura.' };
+    }
+}
+
+/**
+ * Completa o corrige los datos del cliente de una factura ya emitida (caja o
+ * admin) sin cambiar su número, productos ni montos. Sin cédula queda como
+ * consumidor final. El cambio queda registrado con el valor anterior; ver
+ * supabase/migrations/047_invoice_auto_issue.sql.
+ */
+async function updateInvoiceClient(number, { clientName, clientRif, clientAddress, clientPhone, clientEmail, reason }) {
+    if (!client) return { invoice: null, error: 'Sin conexión con el servidor.' };
+    try {
+        const { data, error } = await client.rpc('update_invoice_client', {
+            p_number: number,
+            p_client_name: clientName || '',
+            p_client_rif: clientRif || '',
+            p_client_address: clientAddress || '',
+            p_client_phone: clientPhone || '',
+            p_client_email: clientEmail || '',
+            p_reason: reason || ''
+        });
+        if (error) throw error;
+        return { invoice: data, error: null };
+    } catch (err) {
+        console.error('updateInvoiceClient:', err);
+        return { invoice: null, error: err.message || 'No se pudieron guardar los datos.' };
+    }
+}
+
+/**
+ * Anula la factura de una cuenta que se va a corregir o deshacer. La caja
+ * solo puede con facturas de hoy; las de otros días, el admin.
+ * @returns {Promise<{invoice: Object|null, error: string|null}>} invoice es
+ *   null (sin error) si la cuenta no tenía factura emitida.
+ */
+async function voidInvoiceForCorrection(saleTimestamp, reason) {
+    if (!client) return { invoice: null, error: 'Sin conexión con el servidor.' };
+    try {
+        const { data, error } = await client.rpc('void_invoice_for_correction', {
+            p_sale_timestamp: saleTimestamp, p_reason: reason
+        });
+        if (error) throw error;
+        return { invoice: data || null, error: null };
+    } catch (err) {
+        console.error('voidInvoiceForCorrection:', err);
+        return { invoice: null, error: err.message || 'No se pudo anular la factura.' };
+    }
+}
+
+/**
+ * Facturas (emitidas y anuladas) de las cuentas desde `sinceIso`, para mostrar
+ * el N° en Clientes → Historial. null si no se pudo consultar.
+ */
+async function fetchInvoicesSince(sinceIso) {
+    if (!client) return null;
+    try {
+        const { data, error } = await client
+            .from('invoices')
+            .select('number, sale_timestamp, status, client_name, client_rif')
+            .gte('sale_timestamp', sinceIso)
+            .order('number', { ascending: true });
+        if (error) throw error;
+        return data || [];
+    } catch (err) {
+        console.error('fetchInvoicesSince:', err);
+        return null;
+    }
+}
+
+/**
+ * Clientes que ya compraron con cédula, para el buscador al cobrar
+ * (js/clientes-frecuentes.js): las facturas con cédula real y las cuentas cuyo
+ * nombre lleva "[Nombre - V-123]". Solo lectura. null si no se pudo consultar.
+ */
+async function fetchKnownClients() {
+    if (!client) return null;
+    try {
+        const invoices = await fetchAllPages(offset => client.from('invoices')
+            .select('client_name, client_rif, sale_timestamp')
+            .neq('client_rif', 'V-00000000')
+            .not('client_rif', 'is', null)
+            .order('number', { ascending: true })
+            .range(offset, offset + POSTGREST_PAGE_SIZE - 1));
+        const sales = await fetchAllPages(offset => client.from('sales')
+            .select('name, timestamp')
+            .is('voided_at', null)
+            .or('name.ilike.%- V-%,name.ilike.%- J-%,name.ilike.%- E-%,name.ilike.%- G-%,name.ilike.%- P-%')
+            .order('timestamp', { ascending: true })
+            .order('uuid', { ascending: true })
+            .range(offset, offset + POSTGREST_PAGE_SIZE - 1));
+        return { invoices, sales };
+    } catch (err) {
+        console.error('fetchKnownClients:', err);
+        return null;
+    }
+}
+
 async function getUserProfile(userId) {
     if (!client || !userId) return null;
     try {
@@ -1285,37 +1240,6 @@ async function setUserPinByAdmin(targetUserIdOrUsername, pin) {
 async function verifyQuickPin(userId, pin) {
     if (!userId || !pin) return false;
     const pinStr = String(pin).trim();
-    const localDb = getLocalDb();
-    if (localDb && window.bcrypt) {
-        try {
-            const profile = await localDb.getOptional('SELECT pin_hash FROM profiles WHERE id = ?', [userId]);
-            if (profile) {
-                if (!profile.pin_hash) return false;
-
-                const lockout = window.StorageManager.loadPinLockoutState(userId);
-                const now = Date.now();
-                if (lockout.lockedUntil && lockout.lockedUntil > now) {
-                    return false;
-                }
-
-                const isValid = window.bcrypt.compareSync(pinStr, profile.pin_hash);
-                if (isValid) {
-                    window.StorageManager.savePinLockoutState(userId, { attempts: 0, lockedUntil: null });
-                    return true;
-                }
-
-                const attempts = (lockout.attempts || 0) + 1;
-                const lockedUntil = attempts >= 3 ? now + 60000 : lockout.lockedUntil;
-                window.StorageManager.savePinLockoutState(userId, { attempts, lockedUntil });
-                return false;
-            }
-            // No local profile row at all -- this device never synced this
-            // user down (e.g. right after a brand new login, before the
-            // first PowerSync sync completes). Fall through to the RPC.
-        } catch (e) {
-            console.error("PowerSync local verifyQuickPin failed, falling back to Supabase RPC:", e);
-        }
-    }
     if (!client) return false;
     try {
         const { data, error } = await client.rpc('verify_quick_pin', { p_user_id: userId, p_pin: pinStr });
@@ -1441,22 +1365,6 @@ function mapAppConfigRow(data) {
 }
 
 async function fetchAppConfig() {
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            const data = mapAppConfigRow(await localDb.getOptional('SELECT * FROM app_config WHERE id = 1'));
-            if (data) {
-                dbSupportsLastClose = ('last_close_time' in data);
-                if (dbSupportsLastClose && data.last_close_time) {
-                    supabaseLastCloseTime = data.last_close_time;
-                }
-            }
-            return data;
-        } catch (e) {
-            console.error("Error fetching app config from PowerSync local DB:", e);
-            return null;
-        }
-    }
     if (!client) return null;
     try {
         const { data: rawData, error } = await client.from('app_config').select('*').eq('id', 1).maybeSingle();
@@ -1492,18 +1400,6 @@ async function fetchAppConfig() {
 // moved last_close_at() at all once the old queue is gone.
 async function insertDayClose(closedAt, deviceId) {
     const id = crypto.randomUUID ? crypto.randomUUID() : 'dc_' + Math.random().toString(36).substring(2) + Date.now().toString(36);
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            await localDb.execute(
-                `INSERT INTO day_closes (id, closed_at, device_id, location_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-                [id, closedAt, deviceId || null, DEFAULT_LOCATION_ID, new Date().toISOString()]
-            );
-        } catch (e) {
-            console.error("PowerSync local insertDayClose failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     const payload = { id, closed_at: closedAt, device_id: deviceId || null };
     try {
@@ -1523,30 +1419,6 @@ async function upsertAppConfig(config) {
     // columnas inexistentes -> queda enganchado en el offline queue para
     // siempre). No se tocan aca tampoco -- ni schema.js las declara, asi que
     // intentar escribirlas localmente tiraria "no such column" en SQLite.
-    const localDb = getLocalDb();
-    if (localDb) {
-        try {
-            const sets = ['updated_at = ?'];
-            const params = [new Date().toISOString()];
-            if (config.bcvRate !== undefined) {
-                sets.push('bcv_rate = ?');
-                params.push(String(parseFloat(config.bcvRate) || 732.48));
-            }
-            if (config.useAutoBcv !== undefined) {
-                sets.push('use_auto_bcv = ?');
-                params.push(config.useAutoBcv ? 1 : 0);
-            }
-            if (dbSupportsLastClose && config.lastCloseTime !== undefined) {
-                sets.push('last_close_time = ?');
-                params.push(config.lastCloseTime);
-                supabaseLastCloseTime = config.lastCloseTime;
-            }
-            await localDb.execute(`UPDATE app_config SET ${sets.join(', ')} WHERE id = 1`, params);
-        } catch (e) {
-            console.error("PowerSync local upsertAppConfig failed:", e);
-        }
-        return;
-    }
     if (!client) return;
     // Partial upsert: only touch the columns the caller actually passed.
     // This used to unconditionally write bcv_rate + use_auto_bcv, so a call
@@ -1718,6 +1590,27 @@ async function fetchDayReport(dateStr) {
     } catch (e) {
         console.error("Error fetching day report from Supabase:", e);
         return null;
+    }
+}
+
+/**
+ * PDFs de ventas guardados al cierre (tabla day_reports, migración 044).
+ * Si la tabla todavía no existe devuelve [] y el historial sigue como antes.
+ * @param {number} days Cuántos días hacia atrás
+ */
+async function fetchSavedDayReports(days = 30) {
+    if (!client) return [];
+    try {
+        const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+        const { data, error } = await client.from('day_reports')
+            .select('report_date, generated_at, trigger, accounts, total_bs')
+            .gte('report_date', since)
+            .order('report_date', { ascending: false });
+        if (error) throw error;
+        return data || [];
+    } catch (e) {
+        console.warn("day_reports no disponible:", e);
+        return [];
     }
 }
 
@@ -1954,6 +1847,48 @@ async function fetchActivityLogs() {
     }
 }
 
+/**
+ * Ventas cuyo precio no cuadró con el producto, sin revisar todavía
+ * (tabla sale_price_alerts, migración 050). Solo informa: la venta ya se
+ * guardó. Sin conexión, o si la tabla aún no existe, devuelve [] en silencio.
+ * @returns {Promise<Array>}
+ */
+async function fetchSalePriceAlerts() {
+    if (!client) return [];
+    try {
+        const { data, error } = await client.from('sale_price_alerts')
+            .select('sale_uuid, sale_timestamp, product_id, name, price, paid_bs, expected, reason')
+            .is('reviewed_at', null)
+            .order('sale_timestamp', { ascending: false })
+            .limit(50);
+        if (error) throw error;
+        return data || [];
+    } catch (e) {
+        console.warn('No se pudieron leer las alertas de precio:', e && e.message);
+        return [];
+    }
+}
+
+/**
+ * Marca una alerta de precio como revisada por el admin.
+ * @param {string} saleUuid
+ * @param {string} reviewedBy Nombre de quien la revisó
+ * @returns {Promise<boolean>}
+ */
+async function markSalePriceAlertReviewed(saleUuid, reviewedBy) {
+    if (!client) return false;
+    try {
+        const { error } = await client.from('sale_price_alerts')
+            .update({ reviewed_at: new Date().toISOString(), reviewed_by: reviewedBy || null })
+            .eq('sale_uuid', saleUuid);
+        if (error) throw error;
+        return true;
+    } catch (e) {
+        console.error('Error marcando alerta de precio como revisada:', e);
+        return false;
+    }
+}
+
 let reconnectTimer = null;
 
 /**
@@ -2035,9 +1970,9 @@ window.SupabaseManager = {
     resetPastelitoCapacity,
     deleteProduct,
     insertStockMovement,
-    getPendingStockMovementProductIds,
     insertSale,
     insertSales,
+    flushPendingSales,
     upsertSales,
     voidSale,
     voidSalesByTimestamp,
@@ -2054,13 +1989,30 @@ window.SupabaseManager = {
     upsertAppConfig,
     insertDayClose,
     getClient,
+    issueInvoice,
+    fetchInvoiceForSale,
+    voidInvoice,
+    fetchInvoiceNextNumber,
+    setInvoiceNextNumber,
+    renumberInvoice,
+    updateInvoiceClient,
+    voidInvoiceForCorrection,
+    fetchInvoicesSince,
+    issueDeliveryNote,
+    fetchDeliveryNoteFor,
+    fetchDeliveryNotes,
+    markDeliveryNoteDelivered,
+    voidDeliveryNote,
+    fetchKnownClients,
     subscribeToChanges,
     getDbSupportsLastClose: () => dbSupportsLastClose,
     fetchStatsData,
     fetchExpensesRange,
     fetchPnlData,
+    updateProductCost,
     fetchDayReport,
     fetchReportDays,
+    fetchSavedDayReports,
     fetchSalesHistory,
     fetchActiveSessions,
     registerSession,
@@ -2068,5 +2020,7 @@ window.SupabaseManager = {
     blockSession,
     trustSession,
     insertActivityLog,
-    fetchActivityLogs
+    fetchActivityLogs,
+    fetchSalePriceAlerts,
+    markSalePriceAlertReviewed
 };
