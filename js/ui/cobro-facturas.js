@@ -108,8 +108,10 @@ function promptClientData(defaultName = '', localSales = [], defaultRif = '') {
                     ${CF ? `<button type="button" class="btn-client-toggle" aria-label="Ver clientes" tabindex="-1" style="position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border: none; background: transparent; color: var(--color-gold); font-size: 0.9rem; cursor: pointer;">▼</button>
                     <div id="checkout-client-list" role="listbox" hidden style="position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 5; max-height: 220px; overflow-y: auto; background: #0b1220; border: 1px solid rgba(212,175,55,0.45); border-radius: 8px; box-shadow: 0 12px 30px rgba(0,0,0,0.6);"></div>` : ''}
                 </div>
+                <div class="simple-hide">
                 <label for="checkout-rif" style="${labelStyle}">Cédula / RIF (opcional)</label>
                 ${rifFieldHtml('checkout-rif', defaultRif, inputStyle)}
+                </div>
                 <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
                     <button type="button" class="btn-client-cancel" style="flex: 1; height: 44px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); background: transparent; color: var(--color-white); font-weight: 800; cursor: pointer;">Cancelar</button>
                     <button type="submit" style="flex: 2; height: 44px; border-radius: 8px; border: none; background: var(--color-gold); color: var(--color-bg-navy); font-weight: 900; cursor: pointer;">Continuar</button>
@@ -236,9 +238,13 @@ function showPaymentMethodModal(clientName, clientRif, items = [], timestamp = n
 
     const safeClientName = clientName || 'Cliente';
     const safeClientRif = clientRif || '';
-    let selectedMethod = 'Punto de Venta';
+    // Modo sencillo (El Puño): solo Pago Móvil o efectivo, todo en Bs.
+    let selectedMethod = window.BRAND_SIMPLE ? 'Pago Móvil' : 'Punto de Venta';
 
-    const paymentOptions = [
+    const paymentOptions = window.BRAND_SIMPLE ? [
+        { id: 'Pago Móvil', label: '📱 Pago Móvil', icon: 'fa-mobile-screen-button', color: '#10B981' },
+        { id: 'Efectivo Bs.', label: '💵 Efectivo', icon: 'fa-money-bill-1', color: '#8B5CF6' }
+    ] : [
         { id: 'Punto de Venta', label: '💳 Punto de Venta', icon: 'fa-credit-card', color: '#3B82F6' },
         { id: 'Pago Móvil', label: '📱 Pago Móvil', icon: 'fa-mobile-screen-button', color: '#10B981' },
         { id: 'Efectivo $', label: '💵 Efectivo Divisas ($)', icon: 'fa-money-bill-wave', color: '#F59E0B' },
@@ -297,7 +303,7 @@ function showPaymentMethodModal(clientName, clientRif, items = [], timestamp = n
                 <label style="display: block; color: var(--color-text-muted); font-weight: 700; margin-bottom: 0.2rem;">Nombre / Razón Social:</label>
                 <input type="text" id="pay-client-name-input" value="${safeClientName}" style="width: 100%; box-sizing: border-box; background: var(--v-0-0-0-4, rgba(0, 0, 0, 0.4)); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 6px 8px; color: var(--color-white); font-weight: 700; font-size: 0.8rem;">
             </div>
-            <div>
+            <div class="simple-hide">
                 <label style="display: block; color: var(--color-text-muted); font-weight: 700; margin-bottom: 0.2rem;">Cédula / RIF (Opcional):</label>
                 ${rifFieldHtml('pay-client-rif-input', safeClientRif, 'box-sizing: border-box; background: var(--v-0-0-0-4, rgba(0, 0, 0, 0.4)); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 6px 8px; color: var(--color-white); font-weight: 700; font-size: 0.8rem;')}
             </div>
@@ -308,7 +314,7 @@ function showPaymentMethodModal(clientName, clientRif, items = [], timestamp = n
             <button class="btn-confirm-final-pay" style="height: 46px; display: flex; align-items: center; justify-content: center; gap: 0.5rem; font-size: 0.95rem; font-weight: 900; border-radius: 8px; border: none; cursor: pointer; background: var(--color-success); color: var(--color-bg-navy); width: 100%;">
                 <i class="fa-solid fa-circle-check"></i> CONFIRMAR Y REGISTRAR PAGO
             </button>
-            <button class="btn-view-pos-receipt" style="height: 38px; display: flex; align-items: center; justify-content: center; gap: 0.4rem; font-size: 0.78rem; font-weight: 800; border-radius: 8px; border: 1px solid rgba(212,175,55,0.3); cursor: pointer; background: rgba(212,175,55,0.1); color: var(--color-gold); width: 100%;">
+            <button class="btn-view-pos-receipt simple-hide" style="height: 38px; display: flex; align-items: center; justify-content: center; gap: 0.4rem; font-size: 0.78rem; font-weight: 800; border-radius: 8px; border: 1px solid rgba(212,175,55,0.3); cursor: pointer; background: rgba(212,175,55,0.1); color: var(--color-gold); width: 100%;">
                 <i class="fa-solid fa-receipt"></i> VER / IMPRIMIR COMPROBANTE TÉRMICO
             </button>
         </div>

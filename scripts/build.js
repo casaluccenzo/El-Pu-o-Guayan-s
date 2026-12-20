@@ -118,6 +118,23 @@ if (brand) {
                 }
             }
 
+            // Optional: "modo sencillo" for a tenant that sells a handful of
+            // things and doesn't need the rest (El Puño: one pastelito, four
+            // drinks, Pago Móvil or cash only, no facturas, mesas, cambio or
+            // créditos). Sets window.BRAND_SIMPLE and a `brand-simple` class on
+            // <html> before anything renders; css/components.css hides the
+            // extra screens/buttons and a few JS spots read the flag.
+            if (meta.simple) {
+                const sistemaPath = path.join(destDir, 'sistema', 'index.html');
+                if (fs.existsSync(sistemaPath)) {
+                    let sistemaContent = fs.readFileSync(sistemaPath, 'utf8');
+                    const simpleScript = '<script>window.BRAND_SIMPLE=true;document.documentElement.classList.add("brand-simple");</script>';
+                    sistemaContent = sistemaContent.replace('<head>', `<head>\n    ${simpleScript}`);
+                    fs.writeFileSync(sistemaPath, sistemaContent, 'utf8');
+                    console.log('✂️  Modo sencillo activado en /sistema/');
+                }
+            }
+
             console.log(`🎨 Branding "${brand}" aplicado (${meta.displayName})`);
         } else {
             console.log(`🎨 Branding "${brand}" aplicado (solo imágenes, sin brand.json)`);

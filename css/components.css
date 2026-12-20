@@ -3264,3 +3264,28 @@ input[type="number"] {
 .admin-price-alerts-main span {
     color: rgba(203, 213, 225, 0.9);
 }
+
+/* ===== Modo sencillo (brand.json "simple", hoy El Puño) =====
+   scripts/build.js pone la clase brand-simple en <html>. Se ocultan las
+   pantallas y botones que ese local no usa: créditos, cambio, pedidos web,
+   mesas, facturas, notas de entrega, delivery, producto extra, combos y el
+   desglose de IVA. Se mantienen las cuentas (varias ventas a la vez). */
+.brand-simple #btn-fiados,
+.brand-simple #btn-cambio,
+.brand-simple #btn-pedidos,
+.brand-simple #view-fiados,
+.brand-simple #view-cambio,
+.brand-simple #view-pedidos,
+.brand-simple #btn-sub-mesas,
+.brand-simple #sub-view-mesas,
+.brand-simple #combos-bar,
+.brand-simple #btn-cart-delivery,
+.brand-simple #btn-cart-extra,
+.brand-simple .cart-iva-row,
+.brand-simple .btn-pos-ticket-client,
+.brand-simple .btn-modal-pos,
+.brand-simple .btn-delivery-note,
+.brand-simple .hist-inv-badge,
+.brand-simple .simple-hide {
+    display: none !important;
+}

@@ -470,9 +470,9 @@ function renderActiveCart(cart, onAdd, onRemove, onClear, onCheckout) {
                 </div>` : ''}
                 <div class="cart-total-row">
                     <span class="cart-total-lbl">Total a Cobrar:</span>
-                    <span class="cart-total-val-usd">$${totalUSD.toFixed(2)}</span>
+                    <span class="cart-total-val-usd">${window.BRAND_SIMPLE ? formatBsWhole(totalVES) : `$${totalUSD.toFixed(2)}`}</span>
                 </div>
-                <div class="cart-total-row" style="justify-content: flex-end;">
+                <div class="cart-total-row simple-hide" style="justify-content: flex-end;">
                     <span class="cart-total-val-ves">Bs. ${totalVES.toFixed(2)} VES</span>
                 </div>
                 <div class="cart-iva-row">

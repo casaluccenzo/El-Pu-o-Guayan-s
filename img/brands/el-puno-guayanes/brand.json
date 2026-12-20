@@ -6,5 +6,6 @@
     "appId": "com.elpunoguayanes.pos",
     "publishRepo": "El-Pu-o-Guayan-s"
   },
-  "redirectHomeToSistema": true
+  "redirectHomeToSistema": true,
+  "simple": true
 }

@@ -137,6 +137,8 @@ function invoiceDataForAccount(accountSales, fallbackRate) {
  * queda en cola y sale al volver la conexión.
  */
 async function autoIssueInvoice(timestamp, { quiet = false } = {}) {
+    // Modo sencillo (El Puño): no se hacen facturas.
+    if (window.BRAND_SIMPLE) return null;
     if (!window.SupabaseManager || !window.SupabaseManager.isConfigured() || !window.InvoiceRenderer) return null;
     const data = invoiceDataForAccount(salesLog.filter(s => s.timestamp === timestamp), bcvRate);
     if (data.skip) {

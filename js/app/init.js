@@ -536,6 +536,18 @@ document.addEventListener('DOMContentLoaded', () => {
             subViewCuentas.classList.add('hidden');
             triggerHaptic(10);
         });
+
+        // Modo sencillo (El Puño): no hay mesas, Clientes abre en Cuentas.
+        if (window.BRAND_SIMPLE) {
+            btnSubCuentas.classList.add('active');
+            btnSubCuentas.classList.remove('inactive');
+            btnSubCuentas.setAttribute('aria-selected', 'true');
+            btnSubMesas.classList.remove('active');
+            btnSubMesas.classList.add('inactive');
+            btnSubMesas.setAttribute('aria-selected', 'false');
+            subViewCuentas.classList.remove('hidden');
+            subViewMesas.classList.add('hidden');
+        }
     }
 
     // Converter Calculator Logic
